@@ -1,0 +1,111 @@
+.auth-fluid {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 31% 44%, color-mix(in srgb, var(--accent) 46%, var(--paper-light)), var(--paper-light) 72%);
+}
+body:has(.access-shell) { background: var(--paper-light); }
+body:has(.access-shell) .auth-fluid { display: block; }
+.access-shell {
+  position: relative;
+  --ink: var(--carbon);
+  --muted: color-mix(in srgb, var(--carbon) 74%, var(--paper-light));
+  --line: color-mix(in srgb, var(--carbon) 16%, transparent);
+  --green: var(--accent);
+  --green-hover: var(--accent-hover);
+  --tint: color-mix(in srgb, var(--accent) 12%, var(--paper-light));
+  color: var(--ink);
+}
+.access-shell .workspace { max-width: 1440px; padding: 0 clamp(24px, 8vw, 124px); }
+.access-shell .auth-layout {
+  position: relative;
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  min-height: 100svh;
+  padding: max(96px, calc(env(safe-area-inset-top) + 74px)) 0 48px;
+}
+.access-shell .auth-panel {
+  max-width: 452px;
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid color-mix(in srgb, var(--glass-highlight) 65%, var(--glass-edge));
+  border-radius: 24px;
+  background: var(--glass-sheen), color-mix(in srgb, var(--glass-tint) 73%, transparent);
+  backdrop-filter: blur(21px) saturate(135%);
+  box-shadow: var(--glass-rim), 0 22px 56px var(--glass-shadow);
+}
+.access-shell .auth-panel h1 {
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.25;
+  letter-spacing: -.035em;
+}
+.access-shell .auth-panel > p { margin-top: 10px; }
+.access-shell .auth-panel form { margin-top: 26px; }
+.access-shell .auth-panel .field + .field { margin-top: 14px; }
+.access-shell .auth-note .text-button { margin: -4px -6px; color: var(--green); }
+.access-shell .auth-panel .field-input {
+  min-height: 46px;
+  background: var(--surface);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--paper-light));
+}
+.access-shell .auth-panel .button { min-height: 46px; color: var(--paper-light); }
+.auth-button-mark { display: inline-grid; place-items: center; width: 28px; height: 16px; flex-shrink: 0; }
+/* Wave loader adapted from Uiverse.io / forgingdestiny; see third-party/uiverse-wave-LICENSE.txt. */
+.auth-wait-dots { display: inline-flex; align-items: center; gap: 2px; }
+.auth-wait-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: auth-dot-wave 1100ms ease-in-out infinite;
+}
+.auth-wait-dots i:nth-child(2) { animation-delay: 100ms; }
+.auth-wait-dots i:nth-child(3) { animation-delay: 200ms; }
+.auth-wait-dots i:nth-child(4) { animation-delay: 300ms; }
+.auth-wait-dots i:nth-child(5) { animation-delay: 400ms; }
+@keyframes auth-dot-wave {
+  0%, 100% { transform: none; opacity: .55; }
+  48% { transform: translateY(-3px); opacity: 1; }
+}
+
+html.access-handoff .brand-wordmark { view-transition-name: access-wordmark; }
+html.access-handoff .auth-panel { view-transition-name: access-card; }
+html.access-handoff .home-shell .today-hero { view-transition-name: access-overview; }
+html.access-handoff .home-shell .daily-schedule { view-transition-name: access-timeline; }
+html.access-handoff .home-shell .priority-panel { view-transition-name: access-priority; }
+/* Keep the captured backgrounds continuous beneath the moving glass cards. */
+html.access-handoff :is(.auth-panel, .home-shell .daily-layout > .panel) { backdrop-filter: none; }
+html.access-handoff::view-transition { pointer-events: none; }
+html.access-handoff::view-transition-group(*) {
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+}
+html.access-handoff::view-transition-old(access-card) {
+  clip-path: inset(0 round 24px);
+  animation: access-card-out 150ms ease-out both;
+}
+html.access-handoff::view-transition-new(access-overview),
+html.access-handoff::view-transition-new(access-timeline),
+html.access-handoff::view-transition-new(access-priority) {
+  clip-path: inset(0 round 18px);
+  animation: access-workspace-in 260ms cubic-bezier(.22, 1, .36, 1) 160ms both;
+}
+@keyframes access-card-out {
+  to { opacity: 0; transform: translateY(-9px) scale(.975); }
+}
+@keyframes access-workspace-in {
+  from { opacity: 0; transform: translateY(12px) scale(.988); }
+}
+.access-shell .auth-panel .auth-note { margin-top: 22px; padding-top: 16px; }
+.access-shell .error-banner { margin: 18px 0 0; }
+.access-shell :focus-visible, .access-shell .field-input:focus-visible { outline-color: var(--green); }
+.access-shell > .workspace:focus-visible { outline: none; }
+.access-shell ::selection { background: color-mix(in srgb, var(--accent) 22%, var(--paper-light)); color: var(--ink); }
+@media (max-width: 700px) {
+  .access-shell .workspace { padding-inline: 16px; }
+  .access-shell .auth-layout { justify-items: center; }
+}

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="拾序 LifePilot，把生活中的碎片信息，整理成由你确认的生活任务。">
+  <meta name="theme-color" content="#F2F4F6">
+  <title>拾序 LifePilot · 生活事务工作台</title>
+  <link rel="icon" href="/brand-mark.png" type="image/png">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/auth.css">
+  <link rel="stylesheet" href="/workspace-motion.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <canvas class="auth-fluid" aria-hidden="true"></canvas>
+  <div class="home-scene" aria-hidden="true">
+    <div class="home-field"></div>
+  </div>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <div id="app"></div>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog">
+      <div class="dialog-symbol" aria-hidden="true">!</div>
+      <h2 id="delete-title">确认删除？</h2>
+      <p id="delete-description"></p>
+      <div class="dialog-actions">
+        <button class="button secondary" value="cancel">取消</button>
+        <button class="button danger" value="delete">确认删除</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="unsaved-dialog" aria-labelledby="unsaved-title" aria-describedby="unsaved-description">
+    <form method="dialog">
+      <div class="dialog-symbol" aria-hidden="true">!</div>
+      <h2 id="unsaved-title">有尚未保存的修改</h2>
+      <p id="unsaved-description">当前页面有未保存的编辑内容，直接离开将放弃本次改动。</p>
+      <div class="dialog-actions">
+        <button class="button secondary" value="cancel">继续编辑</button>
+        <button class="button danger" value="discard">放弃修改并离开</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="quick-dialog" class="editor-dialog" aria-labelledby="quick-dialog-title"></dialog>
+  <dialog id="event-dialog" class="editor-dialog" aria-labelledby="event-modal-title"></dialog>
+  <dialog id="timeline-date-dialog" class="editor-dialog timeline-date-dialog" aria-labelledby="timeline-date-title"></dialog>
+  <noscript>拾序需要启用 JavaScript 才能连接工作空间、整理和确认任务。</noscript>
+</body>
+</html>

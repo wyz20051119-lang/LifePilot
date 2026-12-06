@@ -1,0 +1,975 @@
+"""AI Copilot, Task Breakdown, Focus Tracking, Schedule OCR Import, and Daily Insights."""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import os
+import re
+from datetime import date, datetime, time as dt_time, timedelta, timezone
+from typing import Annotated, Any, Literal
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from . import ocr
+from .database import connect
+from .llm_extractor import _env, _parse_json_payload, is_llm_configured
+from .planning import current as current_confirmed_plan, lock as planning_lock, propose as propose_plan
+from .scheduling import time as parse_iso_utc
+
+router = APIRouter()
+
+CN_DIGITS = {'零': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
+WEEKDAY_MAP = {'一': 0, '二': 1, '三': 2, '四': 3, '五': 4, '六': 5, '日': 6, '天': 6}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _valid_tz(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError('无效时区')
+    return value
+
+
+def _cn_to_int(raw: str) -> int | None:
+    raw = raw.strip()
+    if raw.isdigit():
+        return int(raw)
+    if raw in CN_DIGITS:
+        return CN_DIGITS[raw]
+    if raw.startswith('十') and len(raw) == 2 and raw[1] in CN_DIGITS:
+        return 10 + CN_DIGITS[raw[1]]
+    if len(raw) == 2 and raw[1] == '十' and raw[0] in CN_DIGITS:
+        return CN_DIGITS[raw[0]] * 10
+    if len(raw) == 3 and raw[1] == '十' and raw[0] in CN_DIGITS and raw[2] in CN_DIGITS:
+        return CN_DIGITS[raw[0]] * 10 + CN_DIGITS[raw[2]]
+    return None
+
+
+def _call_chat_json(system_prompt: str, user_prompt: str, max_tokens: int = 1200) -> dict[str, Any] | None:
+    if not is_llm_configured():
+        return None
+    base_url = _env('LLM_BASE_URL').rstrip('/')
+    endpoint = base_url if base_url.endswith('/chat/completions') else f'{base_url}/chat/completions'
+    api_key = _env('LLM_API_KEY')
+    model = _env('LLM_MODEL')
+    timeout = float(_env('LLM_TIMEOUT_SECONDS') or '22')
+    payload = {
+        'model': model,
+        'temperature': 0.15,
+        'max_tokens': max_tokens,
+        'messages': [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': user_prompt},
+        ],
+    }
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(
+                endpoint,
+                headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            content = data['choices'][0]['message']['content']
+            parsed = _parse_json_payload(content)
+            return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# 1. Disruption Copilot: "临时有变？一句话动态救急重排"
+# ---------------------------------------------------------------------------
+
+class DisruptionRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    timezone: str = 'Asia/Shanghai'
+    window_start: AwareDatetime | None = None
+    window_end: AwareDatetime | None = None
+    buffer_minutes: int = Field(default=10, ge=0, le=120, strict=True)
+    respect_rest_hours: bool = True
+    apply_now: bool = False
+
+    @field_validator('timezone')
+    @classmethod
+    def check_tz(cls, v):
+        return _valid_tz(v)
+
+
+def _extract_hour_min(period: str | None, hour_raw: str, min_raw: str | None) -> tuple[int, int] | None:
+    hour = _cn_to_int(hour_raw)
+    if hour is None:
+        return None
+    minute = 0
+    if min_raw == '半':
+        minute = 30
+    elif min_raw:
+        m = _cn_to_int(min_raw)
+        if m is not None and 0 <= m < 60:
+            minute = m
+    if period in ('下午', '晚上', '今晚', '傍晚', '明晚') and 1 <= hour <= 11:
+        hour += 12
+    elif period == '中午' and 1 <= hour <= 5:
+        hour += 12
+    if not (0 <= hour <= 23):
+        return None
+    return hour, minute
+
+
+def _parse_disruption_rules(
+    text: str,
+    now_local: datetime,
+    pending_tasks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    proposed_events: list[dict[str, Any]] = []
+    affected_tasks: list[dict[str, Any]] = []
+    window_adjustment: dict[str, Any] | None = None
+
+    clauses = [c.strip() for c in re.split(r'[，,。；;\n]+', text) if c.strip()]
+    for clause in clauses:
+        # Case A: "今晚九点后别排事 / 8点以后休息"
+        cap_match = re.search(
+            r'(今晚|今天晚上|晚上|今天|明天)?\s*([0-9一二两三四五六七八九十]{1,3})点(半|[0-9]{1,2}分?)?\s*(?:以?后|之后).{0,6}(?:别排|不排|休息|早睡|结束|停止)',
+            clause,
+        )
+        if cap_match:
+            day_word, h_raw, m_raw = cap_match.group(1), cap_match.group(2), cap_match.group(3)
+            period = '晚上' if (day_word in ('今晚', '今天晚上', '晚上') or (_cn_to_int(h_raw) or 0) <= 11) else day_word
+            hm = _extract_hour_min(period, h_raw, m_raw.rstrip('分') if m_raw else None)
+            if hm:
+                target_date = now_local.date() + timedelta(days=1 if day_word == '明天' else 0)
+                end_dt = datetime.combine(target_date, dt_time(hm[0], hm[1]), tzinfo=now_local.tzinfo)
+                if end_dt > now_local:
+                    window_adjustment = {
+                        'end_at': end_dt.isoformat(),
+                        'reason': f'已按你的要求，将可排程截止时间收缩至 {hm[0]:02d}:{hm[1]:02d}',
+                    }
+                    continue
+
+        # Case B: Postpone/defer an existing task ("把取快递挪到明天 / 快递推迟到后天 / 取消今天还书")
+        if any(k in clause for k in ('挪到', '推迟', '延期', '改到', '放明天', '明天再', '后天再', '暂缓')):
+            days_shift = 2 if '后天' in clause else 1
+            matched_any = False
+            stop_bigrams = {'今天', '明天', '后天', '下午', '上午', '晚上', '顺便', '一下', '一个', '这个', '那个'}
+            for t in pending_tasks:
+                title = t.get('title', '')
+                loc = t.get('location') or ''
+                compact = re.sub(r'\s+', '', f'{title}{loc}')
+                bigrams = [compact[i:i + 2] for i in range(max(0, len(compact) - 1)) if compact[i:i + 2] not in stop_bigrams]
+                if any(bg in clause for bg in bigrams) or (title and title in clause):
+                    new_day = now_local.date() + timedelta(days=days_shift)
+                    new_dl = datetime.combine(new_day, dt_time(18, 0), tzinfo=now_local.tzinfo).isoformat()
+                    affected_tasks.append({
+                        'task_id': t['id'],
+                        'title': title,
+                        'action': 'postpone',
+                        'new_deadline': new_dl,
+                        'reason': f'根据“{clause}”，将该任务标记延期并将参考截止调整至 {new_day.strftime("%m/%d")} 18:00',
+                    })
+                    matched_any = True
+            if matched_any:
+                continue
+
+        # Case C: Sudden fixed event ("下午三点临时多了个组会开一小时" / "15:00-16:30 临时会议")
+        range_match = re.search(
+            r'(明天|后天|今天)?\s*(上午|下午|晚上|今晚|中午)?\s*(\d{1,2})[:：](\d{2})\s*[-到至~]\s*(\d{1,2})[:：](\d{2})',
+            clause,
+        )
+        if range_match:
+            day_word, period, h1, m1, h2, m2 = range_match.groups()
+            hm1 = _extract_hour_min(period, h1, m1)
+            hm2 = _extract_hour_min(period, h2, m2)
+            if hm1 and hm2:
+                d_shift = 1 if day_word == '明天' else 2 if day_word == '后天' else 0
+                base_date = now_local.date() + timedelta(days=d_shift)
+                s_dt = datetime.combine(base_date, dt_time(*hm1), tzinfo=now_local.tzinfo)
+                e_dt = datetime.combine(base_date, dt_time(*hm2), tzinfo=now_local.tzinfo)
+                if e_dt > s_dt:
+                    cleaned = re.sub(r'(明天|后天|今天|上午|下午|晚上|今晚|中午|\d{1,2}[:：]\d{2}|[-到至~]|临时|多了个|加个|有个|要|去)', '', clause).strip()
+                    proposed_events.append({
+                        'title': (cleaned or '临时固定安排')[:60],
+                        'start_at': s_dt.isoformat(),
+                        'end_at': e_dt.isoformat(),
+                    })
+                    continue
+
+        single_time = re.search(
+            r'(明天|后天|今天|今晚)?\s*(上午|下午|晚上|中午|傍晚)?\s*([0-9一二两三四五六七八九十]{1,3})(?:点|时|:)(\s*半|[0-9]{1,2}分?)?',
+            clause,
+        )
+        if single_time:
+            day_word, period, h_raw, m_raw = single_time.groups()
+            eff_period = period or ('晚上' if day_word == '今晚' else None)
+            hm = _extract_hour_min(eff_period, h_raw, m_raw.strip().rstrip('分') if m_raw else None)
+            if hm:
+                d_shift = 1 if day_word == '明天' else 2 if day_word == '后天' else 0
+                base_date = now_local.date() + timedelta(days=d_shift)
+                s_dt = datetime.combine(base_date, dt_time(*hm), tzinfo=now_local.tzinfo)
+                dur_mins = 60
+                dur_hr = re.search(r'([0-9一二两三四五半]+)\s*(?:个)?小时', clause)
+                dur_m = re.search(r'(\d{1,3})\s*分钟', clause)
+                if dur_m:
+                    dur_mins = max(15, min(360, int(dur_m.group(1))))
+                elif dur_hr:
+                    raw_h = dur_hr.group(1)
+                    if raw_h == '半':
+                        dur_mins = 30
+                    else:
+                        h_val = _cn_to_int(raw_h.replace('半', '')) or 1
+                        dur_mins = h_val * 60 + (30 if '半' in raw_h else 0)
+                e_dt = s_dt + timedelta(minutes=dur_mins)
+                title_guess = re.sub(
+                    r'(明天|后天|今天|今晚|上午|下午|晚上|中午|傍晚|[0-9一二两三四五六七八九十]{1,3}[点时](?:半|\d{1,2}分?)?|临时|突然|被拉去|多了个?|加个?|有个?|开|大概|约|[0-9一二两三四五半]+(?:个)?小时|\d+分钟)',
+                    '',
+                    clause,
+                ).strip(' ，,。的了')
+                proposed_events.append({
+                    'title': (title_guess or '临时插入日程')[:60],
+                    'start_at': s_dt.isoformat(),
+                    'end_at': e_dt.isoformat(),
+                })
+
+    parts = []
+    if proposed_events:
+        parts.append(f'新增 {len(proposed_events)} 项临时固定日程')
+    if affected_tasks:
+        parts.append(f'顺延 {len(affected_tasks)} 项待办任务')
+    if window_adjustment:
+        parts.append('收缩今日可排程截止时间')
+    summary = '已识别你的临时变动：' + '、'.join(parts) + '。' if parts else '暂未识别出具体时间或任务变动，试试描述具体时间段（如“下午三点临时开会1小时”）或要延期的事项名称。'
+    return {
+        'summary': summary,
+        'engine': 'rules-copilot-v1',
+        'proposed_events': proposed_events,
+        'affected_tasks': affected_tasks,
+        'window_adjustment': window_adjustment,
+    }
+
+
+def _parse_disruption_with_llm(
+    text: str,
+    now_local: datetime,
+    pending_tasks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    task_brief = [
+        {'id': t['id'], 'title': t.get('title', ''), 'location': t.get('location'), 'deadline': t.get('deadline')}
+        for t in pending_tasks[:30]
+    ]
+    sys_prompt = (
+        '你是「拾序 LifePilot」的突发状况重排助手。根据用户的一句话变化，输出严格 JSON 对象：\n'
+        '{\n'
+        '  "summary": "一句简洁中文总结",\n'
+        '  "proposed_events": [{"title": "名称", "start_at": "ISO8601带时区", "end_at": "ISO8601带时区"}],\n'
+        '  "affected_tasks": [{"task_id": "必须来自已有任务列表", "title": "原任务名", "action": "postpone", "new_deadline": "ISO8601带时区或null", "reason": "简短原因"}],\n'
+        '  "window_adjustment": {"end_at": "ISO8601带时区", "reason": "说明"} 或 null\n'
+        '}\n'
+        '严禁编造不在列表中的 task_id；所有时间必须带当前时区偏移；不确定的留空数组或 null。'
+    )
+    user_prompt = json.dumps(
+        {'now': now_local.isoformat(), 'user_disruption': text, 'existing_pending_tasks': task_brief},
+        ensure_ascii=False,
+    )
+    parsed = _call_chat_json(sys_prompt, user_prompt)
+    if not parsed:
+        return _parse_disruption_rules(text, now_local, pending_tasks)
+
+    valid_ids = {t['id']: t for t in pending_tasks}
+    clean_events = []
+    for ev in parsed.get('proposed_events') or []:
+        if not isinstance(ev, dict):
+            continue
+        title = str(ev.get('title') or '').strip()[:200]
+        s_raw, e_raw = ev.get('start_at'), ev.get('end_at')
+        if not (title and isinstance(s_raw, str) and isinstance(e_raw, str)):
+            continue
+        try:
+            s_dt = datetime.fromisoformat(s_raw)
+            e_dt = datetime.fromisoformat(e_raw)
+            if s_dt.tzinfo and e_dt.tzinfo and e_dt > s_dt:
+                clean_events.append({'title': title, 'start_at': s_dt.isoformat(), 'end_at': e_dt.isoformat()})
+        except ValueError:
+            continue
+
+    clean_tasks = []
+    for item in parsed.get('affected_tasks') or []:
+        if not isinstance(item, dict):
+            continue
+        tid = str(item.get('task_id') or '')
+        if tid not in valid_ids:
+            continue
+        new_dl = item.get('new_deadline')
+        if isinstance(new_dl, str):
+            try:
+                parsed_dl = datetime.fromisoformat(new_dl)
+                new_dl = parsed_dl.isoformat() if parsed_dl.tzinfo else None
+            except ValueError:
+                new_dl = None
+        else:
+            new_dl = None
+        clean_tasks.append({
+            'task_id': tid,
+            'title': valid_ids[tid].get('title', ''),
+            'action': 'postpone',
+            'new_deadline': new_dl,
+            'reason': str(item.get('reason') or '按突发变动顺延')[:120],
+        })
+
+    win_adj = None
+    raw_win = parsed.get('window_adjustment')
+    if isinstance(raw_win, dict) and isinstance(raw_win.get('end_at'), str):
+        try:
+            w_end = datetime.fromisoformat(raw_win['end_at'])
+            if w_end.tzinfo and w_end > now_local:
+                win_adj = {'end_at': w_end.isoformat(), 'reason': str(raw_win.get('reason') or '已调整今日排程截止')[:120]}
+        except ValueError:
+            pass
+
+    if not clean_events and not clean_tasks and not win_adj:
+        return _parse_disruption_rules(text, now_local, pending_tasks)
+
+    return {
+        'summary': str(parsed.get('summary') or '已解析临时变动并生成调整预览。')[:240],
+        'engine': 'llm-copilot-v1',
+        'proposed_events': clean_events,
+        'affected_tasks': clean_tasks,
+        'window_adjustment': win_adj,
+    }
+
+
+@router.post('/copilot/disruption')
+def handle_disruption(body: DisruptionRequest):
+    tz = ZoneInfo(body.timezone)
+    now_local = datetime.now(tz)
+    with connect() as conn:
+        pending_rows = conn.execute("SELECT id, data FROM tasks WHERE data->>'status' != 'done' ORDER BY created_at DESC").fetchall()
+        pending_tasks = [dict(id=str(r['id']), **r['data']) for r in pending_rows]
+
+    plan_preview = _parse_disruption_with_llm(body.text, now_local, pending_tasks)
+    if not body.apply_now:
+        return {**plan_preview, 'applied': False, 'proposal': None}
+
+    with connect() as conn:
+        planning_lock(conn)
+        applied_events = []
+        skipped_events = []
+        for ev in plan_preview['proposed_events']:
+            s_dt = datetime.fromisoformat(ev['start_at'])
+            e_dt = datetime.fromisoformat(ev['end_at'])
+            clash = conn.execute(
+                'SELECT id, title FROM fixed_events WHERE start_at < %s AND end_at > %s LIMIT 1',
+                (e_dt, s_dt),
+            ).fetchone()
+            if clash:
+                skipped_events.append({**ev, 'reason': f'与已有日程「{clash["title"]}」冲突，已跳过'})
+                continue
+            saved = conn.execute(
+                'INSERT INTO fixed_events(id, title, start_at, end_at) VALUES(%s, %s, %s, %s) RETURNING *',
+                (uuid4(), ev['title'], s_dt, e_dt),
+            ).fetchone()
+            applied_events.append({
+                'id': str(saved['id']),
+                'title': saved['title'],
+                'start_at': saved['start_at'].isoformat(),
+                'end_at': saved['end_at'].isoformat(),
+            })
+
+        updated_task_ids = []
+        for item in plan_preview['affected_tasks']:
+            patch: dict[str, Any] = {'status': 'postponed'}
+            if item.get('new_deadline'):
+                patch['deadline'] = item['new_deadline']
+            row = conn.execute(
+                'UPDATE tasks SET data = data || %s WHERE id = %s RETURNING id',
+                (Jsonb(patch), item['task_id']),
+            ).fetchone()
+            if row:
+                updated_task_ids.append(str(row['id']))
+
+        # Determine replanning window
+        active = current_confirmed_plan(conn)
+        default_start = now_local.replace(second=0, microsecond=0)
+        default_end = datetime.combine(now_local.date() + timedelta(days=1), dt_time(22, 0), tzinfo=tz)
+        win_start = body.window_start or (datetime.fromisoformat(active['data']['settings']['start_at']) if active else default_start)
+        win_end = body.window_end or (datetime.fromisoformat(active['data']['settings']['end_at']) if active else default_end)
+        if plan_preview['window_adjustment'] and plan_preview['window_adjustment'].get('end_at'):
+            adj_end = datetime.fromisoformat(plan_preview['window_adjustment']['end_at'])
+            if adj_end > now_local:
+                win_end = adj_end
+        if win_end <= now_local:
+            win_start = default_start
+            win_end = default_end
+        if win_start >= win_end:
+            win_start = min(default_start, win_end - timedelta(hours=2))
+
+        settings = {
+            'start_at': win_start.isoformat(),
+            'end_at': win_end.isoformat(),
+            'buffer_minutes': body.buffer_minutes,
+            'respect_rest_hours': body.respect_rest_hours,
+            'timezone': body.timezone,
+        }
+        proposal = propose_plan(conn, settings, base=active)
+
+    return {
+        **plan_preview,
+        'applied': True,
+        'applied_events': applied_events,
+        'skipped_events': skipped_events,
+        'updated_task_ids': updated_task_ids,
+        'proposal': proposal,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2. Task AI Breakdown & Subtasks Checklist
+# ---------------------------------------------------------------------------
+
+class SubtaskItem(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    minutes: int = Field(default=15, ge=5, le=240)
+    done: bool = False
+
+
+class SubtasksUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    subtasks: list[SubtaskItem] = Field(max_length=12)
+
+
+def _offline_breakdown(title: str, total_minutes: int | None, notes: str) -> list[dict[str, Any]]:
+    budget = total_minutes or 45
+    t = f'{title} {notes}'.lower()
+    if any(k in t for k in ('ppt', '答辩', '汇报', '演讲', '展示')):
+        raw = [('梳理核心大纲与亮点页面结构', 0.25), ('整理关键数据、截图与演示素材', 0.35), ('精修版式与过渡动效', 0.25), ('完整计时演练一遍并查漏补缺', 0.15)]
+    elif any(k in t for k in ('报告', '论文', '作业', '实验', '文档', '总结')):
+        raw = [('明确提交要求并列出章节提纲', 0.20), ('完成核心内容撰写与图表/代码整理', 0.50), ('通读校对格式、引用与错别字', 0.20), ('导出最终版本并确认提交成功', 0.10)]
+    elif any(k in t for k in ('复习', '考试', '背', '刷题', '预习')):
+        raw = [('快速通览重点目录标记薄弱章节', 0.20), ('精读核心概念与公式推导', 0.40), ('集中练习典型例题/真题', 0.30), ('整理错题要点用于考前速览', 0.10)]
+    elif any(k in t for k in ('快递', '取件', '还书', '采购', '买', '办理', '银行', '医院')):
+        raw = [('确认所需证件、取件码或物品清单', 0.20), ('确认场馆开放时段并规划顺路路线', 0.20), ('前往现场办理并核对无遗漏', 0.60)]
+    else:
+        raw = [('明确目标结果与所需材料', 0.20), ('拆出最关键的第一步并集中推进', 0.50), ('检查结果细节并收尾归档', 0.30)]
+
+    steps = []
+    for idx, (label, frac) in enumerate(raw):
+        mins = max(5, int(round((budget * frac) / 5.0) * 5))
+        steps.append({'id': f'step-{idx + 1}-{uuid4().hex[:6]}', 'title': label, 'minutes': mins, 'done': False})
+    return steps
+
+
+@router.post('/tasks/{task_id}/breakdown')
+def breakdown_task(task_id: UUID, save: bool = True):
+    with connect() as conn:
+        row = conn.execute('SELECT * FROM tasks WHERE id=%s', (task_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, '任务不存在')
+        data = row['data']
+
+    title = data.get('title', '')
+    notes = data.get('notes', '')
+    evidence = data.get('evidence', '')
+    duration = data.get('duration_minutes')
+
+    engine = 'rules-breakdown-v1'
+    subtasks: list[dict[str, Any]] | None = None
+    if is_llm_configured():
+        sys_prompt = (
+            '你是个人效率拆解专家。将用户的一条任务拆解为 3 到 5 个具体、低阻力、立刻能动手的微步骤，返回严格 JSON：\n'
+            '{"subtasks": [{"title": "动词开头的具体步骤", "minutes": 15}]}\n'
+            '每个步骤 minutes 为 5 的倍数（5-120），总耗时尽量贴近任务预计耗时。'
+        )
+        user_prompt = json.dumps(
+            {'title': title, 'duration_minutes': duration, 'notes': notes, 'evidence': evidence},
+            ensure_ascii=False,
+        )
+        parsed = _call_chat_json(sys_prompt, user_prompt, max_tokens=700)
+        if parsed and isinstance(parsed.get('subtasks'), list):
+            cleaned = []
+            for idx, item in enumerate(parsed['subtasks'][:6]):
+                if not isinstance(item, dict):
+                    continue
+                st_title = str(item.get('title') or '').strip()[:160]
+                if not st_title:
+                    continue
+                mins = item.get('minutes')
+                mins_val = max(5, min(240, int(mins))) if isinstance(mins, (int, float)) else 15
+                cleaned.append({'id': f'step-{idx + 1}-{uuid4().hex[:6]}', 'title': st_title, 'minutes': mins_val, 'done': False})
+            if len(cleaned) >= 2:
+                subtasks = cleaned
+                engine = 'llm-breakdown-v1'
+
+    if not subtasks:
+        subtasks = _offline_breakdown(title, duration, notes)
+
+    if save:
+        with connect() as conn:
+            conn.execute('UPDATE tasks SET data = data || %s WHERE id = %s', (Jsonb({'subtasks': subtasks}), task_id))
+
+    return {'task_id': str(task_id), 'engine': engine, 'subtasks': subtasks}
+
+
+@router.put('/tasks/{task_id}/subtasks')
+def save_subtasks(task_id: UUID, body: SubtasksUpdate):
+    payload = [item.model_dump() for item in body.subtasks]
+    with connect() as conn:
+        row = conn.execute('UPDATE tasks SET data = data || %s WHERE id = %s RETURNING id, data', (Jsonb({'subtasks': payload}), task_id)).fetchone()
+        if row is None:
+            raise HTTPException(404, '任务不存在')
+    return {'task_id': str(task_id), 'subtasks': payload}
+
+
+# ---------------------------------------------------------------------------
+# 3. Focus Sessions & Overtime Conflict Check ("灵动岛专注计时 + 超时顺延联动")
+# ---------------------------------------------------------------------------
+
+class FocusSessionInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    task_id: UUID | None = None
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    planned_minutes: int = Field(ge=1, le=480)
+    actual_minutes: int = Field(ge=1, le=480)
+    outcome: Literal['completed', 'extended', 'stopped'] = 'completed'
+    mark_task_done: bool = False
+    extend_minutes: int = Field(default=0, ge=0, le=120)
+
+
+@router.post('/focus/sessions', status_code=201)
+def record_focus_session(body: FocusSessionInput):
+    now = datetime.now(timezone.utc)
+    started = now - timedelta(minutes=body.actual_minutes)
+    conflict_warning = None
+    conflicting_title = None
+
+    with connect() as conn:
+        if body.task_id:
+            task_row = conn.execute('SELECT id, data FROM tasks WHERE id=%s', (body.task_id,)).fetchone()
+            if task_row:
+                patch: dict[str, Any] = {'actual_minutes': (task_row['data'].get('actual_minutes') or 0) + body.actual_minutes}
+                if body.mark_task_done:
+                    patch['status'] = 'done'
+                    patch['completed_at'] = now.isoformat()
+                conn.execute('UPDATE tasks SET data = data || %s WHERE id=%s', (Jsonb(patch), body.task_id))
+
+        saved = conn.execute(
+            '''INSERT INTO focus_sessions(id, task_id, title, planned_minutes, actual_minutes, outcome, started_at, ended_at)
+               VALUES(%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *''',
+            (uuid4(), body.task_id, body.title, body.planned_minutes, body.actual_minutes, body.outcome, started, now),
+        ).fetchone()
+
+        if body.extend_minutes > 0:
+            horizon = now + timedelta(minutes=body.extend_minutes)
+            ev = conn.execute(
+                'SELECT title, start_at FROM fixed_events WHERE start_at >= %s AND start_at < %s ORDER BY start_at LIMIT 1',
+                (now - timedelta(minutes=5), horizon),
+            ).fetchone()
+            if ev:
+                conflicting_title = ev['title']
+                conflict_warning = f'顺延 {body.extend_minutes} 分钟将与即将开始的固定日程「{ev["title"]}」重叠，建议去计划页一键微调后续安排。'
+            else:
+                active = current_confirmed_plan(conn)
+                if active:
+                    for item in active['data'].get('items') or []:
+                        if str(item.get('task_id')) == str(body.task_id):
+                            continue
+                        st = parse_iso_utc(item['start_at'])
+                        if now - timedelta(minutes=5) <= st < horizon:
+                            conflicting_title = item.get('title')
+                            conflict_warning = f'顺延 {body.extend_minutes} 分钟会挤压下一项已排任务「{conflicting_title}」，建议顺势微调今日计划。'
+                            break
+
+    return {
+        'id': str(saved['id']),
+        'task_id': str(saved['task_id']) if saved['task_id'] else None,
+        'title': saved['title'],
+        'planned_minutes': saved['planned_minutes'],
+        'actual_minutes': saved['actual_minutes'],
+        'outcome': saved['outcome'],
+        'conflict_warning': conflict_warning,
+        'conflicting_title': conflicting_title,
+    }
+
+
+@router.get('/focus/sessions')
+def list_focus_sessions():
+    with connect() as conn:
+        rows = conn.execute('SELECT * FROM focus_sessions ORDER BY ended_at DESC LIMIT 50').fetchall()
+        return [
+            {
+                'id': str(r['id']),
+                'task_id': str(r['task_id']) if r['task_id'] else None,
+                'title': r['title'],
+                'planned_minutes': r['planned_minutes'],
+                'actual_minutes': r['actual_minutes'],
+                'outcome': r['outcome'],
+                'started_at': r['started_at'].isoformat(),
+                'ended_at': r['ended_at'].isoformat(),
+            }
+            for r in rows
+        ]
+
+
+# ---------------------------------------------------------------------------
+# 4. Schedule / Timetable OCR Batch Import ("拍课表/会议表截图一键导入固定日程")
+# ---------------------------------------------------------------------------
+
+class ScheduleImportRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    text: str = Field(default='', max_length=10000)
+    image_data: str | None = None
+    image_mime: Literal['image/jpeg', 'image/png', 'image/webp'] | None = None
+    timezone: str = 'Asia/Shanghai'
+    week_start: str | None = None  # YYYY-MM-DD (Monday of target week)
+
+    @field_validator('timezone')
+    @classmethod
+    def check_tz(cls, v):
+        return _valid_tz(v)
+
+    @model_validator(mode='after')
+    def check_payload(self):
+        if (self.image_data is None) != (self.image_mime is None):
+            raise ValueError('上传截图时需同时提供图片数据与图片类型')
+        if self.image_data is not None:
+            compact = ''.join(self.image_data.split())
+            try:
+                decoded = base64.b64decode(compact, validate=True)
+            except (binascii.Error, ValueError):
+                raise ValueError('截图数据不是有效的 Base64 编码')
+            if not 1 <= len(decoded) <= MAX_IMAGE_BYTES:
+                raise ValueError('截图大小须在 1 字节至 5MB 之间')
+            self.image_data = compact
+        elif not self.text.strip():
+            raise ValueError('请提供课表/日程文字或上传课表截图')
+        return self
+
+
+class BatchEventItem(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+
+    @model_validator(mode='after')
+    def valid_range(self):
+        if self.end_at <= self.start_at:
+            raise ValueError('结束时间必须晚于开始时间')
+        return self
+
+
+class BatchEventsRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    events: list[BatchEventItem] = Field(min_length=1, max_length=40)
+
+
+def _monday_of(target: date) -> date:
+    return target - timedelta(days=target.weekday())
+
+
+def _parse_schedule_text_rules(text: str, week_monday: date, tz: ZoneInfo) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    lines = [ln.strip() for ln in re.split(r'[\r\n；;]+', text) if ln.strip()]
+    current_day_offset = 0
+    for line in lines:
+        wd = re.search(r'(?:星期|周)([一二三四五六日天])', line)
+        if wd:
+            current_day_offset = WEEKDAY_MAP[wd.group(1)]
+        tr = re.search(r'(\d{1,2})[:：](\d{2})\s*[-–—~到至]\s*(\d{1,2})[:：](\d{2})', line)
+        if not tr:
+            continue
+        h1, m1, h2, m2 = (int(x) for x in tr.groups())
+        if not (0 <= h1 <= 23 and 0 <= m1 <= 59 and 0 <= h2 <= 23 and 0 <= m2 <= 59):
+            continue
+        day_date = week_monday + timedelta(days=current_day_offset)
+        s_dt = datetime.combine(day_date, dt_time(h1, m1), tzinfo=tz)
+        e_dt = datetime.combine(day_date, dt_time(h2, m2), tzinfo=tz)
+        if e_dt <= s_dt:
+            continue
+        title = re.sub(r'(?:星期|周)[一二三四五六日天]', '', line)
+        title = re.sub(r'\d{1,2}[:：]\d{2}\s*[-–—~到至]\s*\d{1,2}[:：]\d{2}', '', title)
+        title = re.sub(r'(上午|下午|晚上|中午)', '', title).strip(' ：:，,|-')
+        results.append({
+            'title': (title or '固定日程')[:120],
+            'start_at': s_dt.isoformat(),
+            'end_at': e_dt.isoformat(),
+            'evidence': line[:160],
+        })
+    return results
+
+
+@router.post('/calendar/import-image')
+def import_schedule_image(body: ScheduleImportRequest):
+    tz = ZoneInfo(body.timezone)
+    today_local = datetime.now(tz).date()
+    week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
+
+    ocr_text = None
+    ocr_engine = None
+    combined_text = body.text.strip()
+    if body.image_data:
+        ocr_text, ocr_engine = ocr.extract_text_from_image(body.image_data, body.image_mime)
+        if ocr_text:
+            combined_text = f'{combined_text}\n{ocr_text}'.strip() if combined_text else ocr_text
+
+    if not combined_text:
+        return {
+            'engine': f'ocr-empty-{ocr_engine or "none"}',
+            'ocr_text': ocr_text,
+            'ocr_engine': ocr_engine,
+            'events': [],
+            'notice': '未从图片中识别到清晰时间段文字，请换一张更清晰的课表/日程截图或直接贴入文字。',
+        }
+
+    extracted: list[dict[str, Any]] = []
+    engine = 'rules-schedule-ocr-v1' if ocr_text else 'rules-schedule-v1'
+    if is_llm_configured():
+        sys_prompt = (
+            '你是课表与固定日程结构化助手。从用户提供的课表/会议表 OCR 文字中提取所有固定时间段，返回严格 JSON：\n'
+            '{"events": [{"title": "课程/会议名(含教室)", "start_at": "ISO8601带时区", "end_at": "ISO8601带时区", "evidence": "对应原文"}]}\n'
+            '以给定的 week_monday 作为本周一（周一=+0天，周二=+1天…周日=+6天）映射到具体日期；只提取有明确起止时间的固定日程，严禁虚构。'
+        )
+        user_prompt = json.dumps(
+            {'week_monday': week_monday.isoformat(), 'timezone': body.timezone, 'text': combined_text},
+            ensure_ascii=False,
+        )
+        parsed = _call_chat_json(sys_prompt, user_prompt, max_tokens=1500)
+        if parsed and isinstance(parsed.get('events'), list):
+            for ev in parsed['events'][:30]:
+                if not isinstance(ev, dict):
+                    continue
+                t = str(ev.get('title') or '').strip()[:160]
+                s_raw, e_raw = ev.get('start_at'), ev.get('end_at')
+                if not (t and isinstance(s_raw, str) and isinstance(e_raw, str)):
+                    continue
+                try:
+                    s_dt = datetime.fromisoformat(s_raw)
+                    e_dt = datetime.fromisoformat(e_raw)
+                    if s_dt.tzinfo and e_dt.tzinfo and e_dt > s_dt:
+                        extracted.append({
+                            'title': t,
+                            'start_at': s_dt.isoformat(),
+                            'end_at': e_dt.isoformat(),
+                            'evidence': str(ev.get('evidence') or t)[:160],
+                        })
+                except ValueError:
+                    continue
+            if extracted:
+                engine = 'llm-schedule-ocr-v1' if ocr_text else 'llm-schedule-v1'
+
+    if not extracted:
+        extracted = _parse_schedule_text_rules(combined_text, week_monday, tz)
+
+    # Check conflicts with existing fixed events
+    with connect() as conn:
+        for ev in extracted:
+            s_dt = datetime.fromisoformat(ev['start_at'])
+            e_dt = datetime.fromisoformat(ev['end_at'])
+            clash = conn.execute(
+                'SELECT title FROM fixed_events WHERE start_at < %s AND end_at > %s LIMIT 1',
+                (e_dt, s_dt),
+            ).fetchone()
+            ev['conflict_with'] = clash['title'] if clash else None
+
+    return {
+        'engine': engine,
+        'ocr_text': ocr_text,
+        'ocr_engine': ocr_engine,
+        'events': extracted,
+        'notice': f'共识别出 {len(extracted)} 条固定日程，请核对后一键批量导入。' if extracted else '暂未匹配到明确的“周几 HH:MM-HH:MM”固定日程。',
+    }
+
+
+@router.post('/calendar/events/batch', status_code=201)
+def create_events_batch(body: BatchEventsRequest):
+    created = []
+    skipped = []
+    with connect() as conn:
+        planning_lock(conn)
+        for item in body.events:
+            clash = conn.execute(
+                'SELECT title FROM fixed_events WHERE start_at < %s AND end_at > %s LIMIT 1',
+                (item.end_at, item.start_at),
+            ).fetchone()
+            if clash:
+                skipped.append({'title': item.title, 'reason': f'与已有日程「{clash["title"]}」时间重叠'})
+                continue
+            row = conn.execute(
+                'INSERT INTO fixed_events(id, title, start_at, end_at) VALUES(%s, %s, %s, %s) RETURNING *',
+                (uuid4(), item.title, item.start_at, item.end_at),
+            ).fetchone()
+            created.append({
+                'id': str(row['id']),
+                'title': row['title'],
+                'start_at': row['start_at'].isoformat(),
+                'end_at': row['end_at'].isoformat(),
+            })
+    return {'created': created, 'skipped': skipped}
+
+
+# ---------------------------------------------------------------------------
+# 5. Daily Morning Brief & Weekly Honest Review + Duration Self-Calibration
+# ---------------------------------------------------------------------------
+
+@router.get('/insights/daily')
+def daily_insights(tz_name: str = 'Asia/Shanghai'):
+    tz_name = _valid_tz(tz_name)
+    tz = ZoneInfo(tz_name)
+    now_local = datetime.now(tz)
+    now_utc = now_local.astimezone(timezone.utc)
+    today = now_local.date()
+    day_start = datetime.combine(today, dt_time(8, 0), tzinfo=tz)
+    day_end = datetime.combine(today, dt_time(22, 30), tzinfo=tz)
+    week_ago = now_utc - timedelta(days=7)
+
+    with connect() as conn:
+        all_tasks = [dict(id=str(r['id']), **r['data']) for r in conn.execute('SELECT id, data FROM tasks ORDER BY created_at DESC')]
+        today_events = list(conn.execute(
+            'SELECT * FROM fixed_events WHERE start_at < %s AND end_at > %s ORDER BY start_at',
+            (day_end, day_start),
+        ))
+        active_plan = current_confirmed_plan(conn)
+        focus_rows = list(conn.execute('SELECT * FROM focus_sessions WHERE ended_at >= %s ORDER BY ended_at DESC', (week_ago,)))
+
+    pending = [t for t in all_tasks if t.get('status') != 'done']
+    overdue = [
+        t for t in pending
+        if t.get('deadline') and parse_iso_utc(t['deadline']) < now_utc
+    ]
+    completed_7d = sum(
+        1 for t in all_tasks
+        if t.get('status') == 'done' and t.get('completed_at') and parse_iso_utc(t['completed_at']) >= week_ago
+    )
+
+    # Compute longest uninterrupted free slot in today's remaining daytime window
+    cursor = max(now_local.replace(second=0, microsecond=0), day_start)
+    busy_intervals = []
+    for ev in today_events:
+        s = max(ev['start_at'].astimezone(tz), cursor)
+        e = min(ev['end_at'].astimezone(tz), day_end)
+        if e > s:
+            busy_intervals.append((s, e))
+    busy_intervals.sort()
+    longest_gap = (0, None, None)
+    probe = cursor
+    for s, e in busy_intervals:
+        if s > probe:
+            mins = int((s - probe).total_seconds() // 60)
+            if mins > longest_gap[0]:
+                longest_gap = (mins, probe, s)
+        probe = max(probe, e)
+    if day_end > probe:
+        mins = int((day_end - probe).total_seconds() // 60)
+        if mins > longest_gap[0]:
+            longest_gap = (mins, probe, day_end)
+
+    longest_slot_text = (
+        f'{longest_gap[1].strftime("%H:%M")}–{longest_gap[2].strftime("%H:%M")}（约 {longest_gap[0]} 分钟）'
+        if longest_gap[0] >= 25 and longest_gap[1] and longest_gap[2]
+        else None
+    )
+
+    # Top priority focus recommendation
+    sorted_pending = sorted(
+        pending,
+        key=lambda t: (
+            0 if t.get('priority') == 'high' else 1,
+            parse_iso_utc(t['deadline']) if t.get('deadline') else datetime.max.replace(tzinfo=timezone.utc),
+        ),
+    )
+    top_task = sorted_pending[0] if sorted_pending else None
+
+    # Errand chaining clusters (real pending tasks sharing same location)
+    loc_groups: dict[str, list[str]] = {}
+    for t in pending:
+        loc = (t.get('location') or '').strip()
+        if loc:
+            loc_groups.setdefault(loc, []).append(t.get('title', ''))
+    errand_clusters = [
+        {'location': loc, 'count': len(titles), 'titles': titles[:4]}
+        for loc, titles in loc_groups.items()
+        if len(titles) >= 2
+    ]
+
+    # Calm 2-sentence daily brief
+    hour = now_local.hour
+    greeting = '早安' if hour < 11 else '午安' if hour < 14 else '下午好' if hour < 18 else '晚上好'
+    advice_parts = []
+    if top_task and longest_slot_text:
+        advice_parts.append(f'今天 {longest_slot_text} 有一段完整空闲，最适合优先推进「{top_task["title"]}」。')
+    elif top_task:
+        advice_parts.append(f'当前最值得优先处理的是「{top_task["title"]}」，可以先拆成 15 分钟的小步骤启动。')
+    else:
+        advice_parts.append('今天暂时没有积压待办，可以安心享受空白，或随口记下灵光一现的小事。')
+    if errand_clusters:
+        c = errand_clusters[0]
+        advice_parts.append(f'「{c["location"]}」有 {c["count"]} 件待办可顺路连办，排程时会自动省去往返缓冲。')
+    elif overdue:
+        advice_parts.append(f'有 {len(overdue)} 项已过参考截止，建议用「一句话调整」把它们重新安放到合适时段。')
+
+    # Real saved buffer from confirmed plan
+    saved_buffer = 0
+    if active_plan:
+        saved_buffer = int((active_plan['data'].get('metrics') or {}).get('saved_buffer_minutes') or 0)
+
+    # Real duration calibration from focus_sessions
+    total_focus_mins = sum(r['actual_minutes'] for r in focus_rows)
+    if focus_rows:
+        avg_planned = round(sum(r['planned_minutes'] for r in focus_rows) / len(focus_rows), 1)
+        avg_actual = round(total_focus_mins / len(focus_rows), 1)
+        ratio = round(avg_actual / max(avg_planned, 1.0), 2)
+        delta_pct = int(round((ratio - 1.0) * 100))
+        if delta_pct >= 12:
+            cal_text = f'近 7 天 {len(focus_rows)} 次专注实测平均比预估多用 {delta_pct}%（均 {avg_actual:.0f} 分钟 vs 预估 {avg_planned:.0f} 分钟），下次排程建议多留约 10–15 分钟缓冲。'
+        elif delta_pct <= -12:
+            cal_text = f'近 7 天 {len(focus_rows)} 次专注执行非常高效，平均比预估快 {abs(delta_pct)}%，你的时间节奏掌控得很好。'
+        else:
+            cal_text = f'近 7 天 {len(focus_rows)} 次专注实测与预估偏差在 {abs(delta_pct)}% 以内，你的耗时估算非常精准！'
+        calibration = {
+            'has_data': True,
+            'ratio': ratio,
+            'delta_percent': delta_pct,
+            'avg_planned': avg_planned,
+            'avg_actual': avg_actual,
+            'suggestion': cal_text,
+        }
+    else:
+        calibration = {
+            'has_data': False,
+            'ratio': 1.0,
+            'delta_percent': 0,
+            'avg_planned': 0,
+            'avg_actual': 0,
+            'suggestion': '开启一次「专注计时」后，拾序将根据你的真实耗时自动校准估算偏差。',
+        }
+
+    return {
+        'daily_brief': {
+            'date': today.isoformat(),
+            'headline': f'{greeting}，今天共有 {len(today_events)} 项固定日程、{len(pending)} 件待办',
+            'advice': ' '.join(advice_parts),
+            'longest_free_slot': longest_slot_text,
+            'top_focus_task': {'id': top_task['id'], 'title': top_task['title']} if top_task else None,
+            'errand_clusters': errand_clusters,
+            'today_event_count': len(today_events),
+            'pending_count': len(pending),
+            'overdue_count': len(overdue),
+        },
+        'weekly_review': {
+            'completed_7d': completed_7d,
+            'pending_count': len(pending),
+            'overdue_count': len(overdue),
+            'saved_buffer_minutes': saved_buffer,
+            'focus_sessions_count': len(focus_rows),
+            'total_focus_minutes': total_focus_mins,
+            'calibration': calibration,
+        },
+    }

@@ -1,0 +1,15 @@
+.tools/
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.gradle/
+build/
+local.properties
+*.log
+.idea/
+node_modules/
+test-results/
+playwright-report/
+dist/

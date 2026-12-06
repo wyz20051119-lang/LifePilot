@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_inbox"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_inbox"
+        android:shortcutShortLabel="@string/shortcut_inbox_short"
+        android:shortcutLongLabel="@string/shortcut_inbox_long">
+        <intent
+            android:action="cn.shixu.lifepilot.ACTION_OPEN_TAB"
+            android:targetPackage="cn.shixu.lifepilot"
+            android:targetClass="cn.shixu.lifepilot.MainActivity">
+            <extra android:name="extra_tab" android:value="inbox" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_today"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_today"
+        android:shortcutShortLabel="@string/shortcut_today_short"
+        android:shortcutLongLabel="@string/shortcut_today_long">
+        <intent
+            android:action="cn.shixu.lifepilot.ACTION_OPEN_TAB"
+            android:targetPackage="cn.shixu.lifepilot"
+            android:targetClass="cn.shixu.lifepilot.MainActivity">
+            <extra android:name="extra_tab" android:value="today" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_plans"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_plan"
+        android:shortcutShortLabel="@string/shortcut_plans_short"
+        android:shortcutLongLabel="@string/shortcut_plans_long">
+        <intent
+            android:action="cn.shixu.lifepilot.ACTION_OPEN_TAB"
+            android:targetPackage="cn.shixu.lifepilot"
+            android:targetClass="cn.shixu.lifepilot.MainActivity">
+            <extra android:name="extra_tab" android:value="plans" />
+        </intent>
+    </shortcut>
+</shortcuts>

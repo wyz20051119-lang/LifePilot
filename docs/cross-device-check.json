@@ -1,0 +1,12 @@
+{
+  "checked_at": "2026-11-08T11:17:16.658Z",
+  "before_android_plan": "52505079-112f-4e12-afab-ba8a795f6a11",
+  "after_web_plan": "4c60a8cf-d267-4ce9-8629-cf49d11c2431",
+  "item": {
+    "title": "移动排程测试",
+    "end_at": "2045-11-08T02:40:00+00:00",
+    "task_id": "426a4b02-d0fc-4c9b-ae63-30305ffa1e41",
+    "location": null,
+    "start_at": "2045-11-08T02:10:00+00:00"
+  }
+}

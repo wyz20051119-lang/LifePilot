@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">拾序 LifePilot</string>
+    <string name="action_process_text">用拾序整理</string>
+    <string name="shortcut_inbox_short">快速收集</string>
+    <string name="shortcut_inbox_long">打开收集箱整理碎片信息</string>
+    <string name="shortcut_today_short">今日总览</string>
+    <string name="shortcut_today_long">查看今日时间线与待办</string>
+    <string name="shortcut_plans_short">生活计划</string>
+    <string name="shortcut_plans_long">查看与调整生活排程</string>
+    <string name="widget_today_label">拾序 · 今日安排</string>
+    <string name="widget_today_description">在桌面快速查看今日待办数与下一项已确认安排</string>
+</resources>

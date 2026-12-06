@@ -1,0 +1,1276 @@
+import { todayPage, calendarPage, dayKey, shiftDay, weekStartFor, taskMatchesStatus, installTimelineDatePicker } from './workspace.js';
+import { showAuthFluid } from './auth-fluid.js';
+import { showHomeScene } from './home-scene.js';
+import { installCardSpotlight, installPrioritySorting, playMotion, readWorkspaceSettings, revealTheme, saveWorkspaceSettings, transitionAccess, updateDock } from './workspace-motion.js';
+const root = document.querySelector('#app');
+const dialog = document.querySelector('#delete-dialog');
+const unsavedDialog = document.querySelector('#unsaved-dialog');
+const quickDialog = document.querySelector('#quick-dialog');
+const eventDialog = document.querySelector('#event-dialog');
+const timelineDateDialog = document.querySelector('#timeline-date-dialog');
+const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const accountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lifepilot-account') : null;
+const state = {
+  settings: readWorkspaceSettings(),
+  connected: false, busy: false, initialized: null, settingUp: false, authUsername: '', profile: null, profileDraft: null, health: null,
+  page: 'today', todayDay: dayKey(new Date()), weekStart: weekStartFor(), taskView: 'list', tagFilter: '', quickDraft: null, quickKey: null, modalEvent: null,
+  tasks: [], sources: [], events: [], plans: {}, planWindow: null, eventDraft: {}, eventBaseline: null, editEventId: null, filter: 'all', search: '', source: null, taskId: null,
+  draft: sessionStorage.getItem('lifepilot.draft') || '', draftImage: null, pendingSource: null, pendingNavigation: null,
+  candidateDrafts: new Map(), taskDraft: null, taskBaseline: null, taskUpdates: [], planChoices: new Map(), error: '', notice: '', retry: null, deletion: null
+};
+installPrioritySorting(order => {
+  state.settings.priorityOrder = order;
+  saveWorkspaceSettings(state.settings);
+});
+installCardSpotlight();
+
+const paths = {
+  today: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/>',
+  inbox: '<path d="M4 10 7 4h10l3 6v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/><path d="M4 12h5l1 3h4l1-3h5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  arrow: '<path d="m9 6 6 6-6 6"/>',
+  back: '<path d="m12 5-7 7 7 7M5 12h14"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  grip: '<path stroke-width="2.5" d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>',
+  calendar: '<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2"/>',
+  location: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  shield: '<path d="m12 3 8 3v6c0 4-8 9-8 9s-8-5-8-9V6Z"/><path d="m8 12 3 3 5-6"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/>',
+  logout: '<path d="M10 4H5v16h5m5-12 4 4-4 4m-7-4h11"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>',
+  link: '<path d="m10 13 4-4m-5 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m0 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 15-5-5-6 6-2-2-5 5"/>'
+};
+const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
+const openTimelineDate = installTimelineDatePicker(timelineDateDialog, icon, day => {
+  state.todayDay = day;
+  syncUrl('replace');
+  render();
+});
+timelineDateDialog.addEventListener('close', () => document.querySelector('#today-date')?.focus({ preventScroll: true }));
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const disabled = () => state.busy ? 'disabled' : '';
+const statusLabel = status => ({ todo: '待办', done: '已完成', postponed: '已延期' }[status] || '待办');
+const date = value => value ? new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) : '截止时间待确认';
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const localInput = value => {
+  if (!value) return '';
+  const time = new Date(value);
+  const pad = n => String(n).padStart(2, '0');
+  const fraction = time.getMilliseconds() ? `.${String(time.getMilliseconds()).padStart(3, '0').replace(/0+$/, '')}` : '';
+  const seconds = time.getSeconds() || fraction ? `:${pad(time.getSeconds())}${fraction}` : '';
+  return `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}${seconds}`;
+};
+
+async function api(path, method = 'GET', body, idempotencyKey, asFile = false) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method, cache: 'no-store',
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+  } catch {
+    throw new Error('无法连接工作空间，请检查本机服务是否启动后重试。');
+  }
+  if (response.status === 401 && state.connected) clearWorkspace();
+  if (!response.ok && ([401, 409].includes(response.status) || /^\/(account|plans|calendar)\//.test(path) || path.endsWith('/update-task'))) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    if (typeof detail === 'string') throw Object.assign(new Error(detail), { status: response.status });
+  }
+  if (!response.ok) throw new Error({
+    404: '这条记录已不存在，请刷新工作空间。',
+    409: '这条操作与已有内容冲突，请刷新后重试。',
+    422: '字段格式不正确，请检查名称、时间和预计耗时。',
+    503: '数据库暂时不可用，请稍后重试。'
+  }[response.status] || `操作未完成（${response.status}），请重试。`);
+  return response.status === 204 ? null : asFile ? response.blob() : response.json();
+}
+
+const editorOpeners = new Map();
+function focusTarget(element = document.activeElement) {
+  let selector = element?.id ? `#${CSS.escape(element.id)}` : '';
+  if (!selector && element?.matches('[data-action]')) selector = 'button' + [...element.attributes].filter(attr => attr.name.startsWith('data-')).map(attr => `[${attr.name}="${CSS.escape(attr.value)}"]`).join('');
+  if (!selector && element?.matches('button') && element.form?.id) selector = `#${CSS.escape(element.form.id)} button`;
+  return selector ? { selector, index: [...document.querySelectorAll(selector)].indexOf(element) } : null;
+}
+function restoreFocus(target, fallback = false) {
+  const element = target && document.querySelectorAll(target.selector)[target.index];
+  if (element && !element.disabled && element.checkVisibility()) element.focus({ preventScroll: true });
+  else if (fallback) (document.querySelector('dialog[open] input:not(:disabled)') || document.querySelector('#main'))?.focus({ preventScroll: true });
+}
+const workspaceSection = () => ({ review: 'inbox', detail: 'tasks' }[state.page] || state.page);
+function syncHomeMotion() {
+  const moving = state.connected && !reducedMotion.matches && !document.hidden;
+  showHomeScene(state.connected ? workspaceSection() : null, moving);
+}
+reducedMotion.addEventListener('change', syncHomeMotion);
+document.addEventListener('visibilitychange', syncHomeMotion);
+
+function syncAuthMotion() {
+  showAuthFluid(!state.connected, reducedMotion.matches);
+}
+reducedMotion.addEventListener('change', syncAuthMotion);
+
+let noticeTimer;
+const noticeLifetime = 3000;
+const noticeExitDuration = 360;
+function setNotice(message, { persistent = false } = {}) {
+  clearTimeout(noticeTimer);
+  state.notice = message;
+  if (!message) {
+    // Leave the active form, its focus, and the user's draft in place.
+    root.querySelector('.notice')?.remove();
+  } else if (!persistent) {
+    const wait = noticeLifetime - (reducedMotion.matches ? 0 : noticeExitDuration);
+    noticeTimer = setTimeout(dismissNotice, wait);
+  }
+}
+
+function dismissNotice() {
+  state.notice = '';
+  const notice = root.querySelector('.notice');
+  if (!notice) return;
+  const style = getComputedStyle(notice);
+  const open = { height: `${notice.offsetHeight}px`, paddingBlock: style.paddingBlock, marginTop: style.marginTop };
+  const exit = playMotion(notice, [
+    { ...open, opacity: 1, scale: '1' },
+    { ...open, opacity: .55, scale: '1.008', offset: .38 },
+    { height: '0px', paddingBlock: '0px', marginTop: '0px', opacity: 0, scale: '.985' }
+  ], { duration: noticeExitDuration, easing: 'cubic-bezier(.42, 0, .32, 1)', fill: 'forwards' });
+  if (!exit) { notice.remove(); return; }
+  notice.style.overflow = 'hidden';
+  const remove = () => notice.remove();
+  exit.finished.then(remove, remove);
+}
+
+async function run(action, retry = true, { accessHandoff = false } = {}) {
+  if (state.busy) return;
+  const focus = focusTarget(), page = state.page, connected = state.connected;
+  const editor = document.querySelector('.editor-dialog[open]');
+  state.busy = true;
+  state.error = '';
+  setNotice('');
+  state.retry = null;
+  render();
+  try { await action(); }
+  catch (error) { state.error = error.message; state.retry = retry ? action : null; }
+  finally {
+    const finish = () => {
+      state.busy = false; render();
+      if (state.error) (document.querySelector('dialog[open] .error-banner') || document.querySelector('main .error-banner'))?.focus({ preventScroll: true });
+      else restoreFocus(editor && !editor.open ? editorOpeners.get(editor) : state.page === page ? focus : { selector: '#main', index: 0 }, true);
+    };
+    if (accessHandoff && !state.error && connected !== state.connected) await transitionAccess(state.connected, finish);
+    else finish();
+  }
+}
+
+async function load() {
+  const [tasks, sources, health] = await Promise.all([api('/tasks'), api('/sources'), api('/health').catch(() => null)]);
+  state.tasks = tasks;
+  state.sources = sources;
+  if (health) state.health = health;
+  await loadPlans();
+}
+
+function buildRouteUrl() {
+  const params = new URLSearchParams();
+  if (state.page && state.page !== 'today') params.set('page', state.page);
+  if (state.page === 'today' && state.todayDay && state.todayDay !== dayKey(new Date())) params.set('day', state.todayDay);
+  if (state.page === 'tasks' && state.filter && state.filter !== 'all') params.set('filter', state.filter);
+  if (state.page === 'calendar' && state.weekStart) params.set('week', state.weekStart);
+  if (state.page === 'detail' && state.taskId) params.set('task', state.taskId);
+  if (state.page === 'review' && state.source?.id) params.set('source', state.source.id);
+  const query = params.toString();
+  return query ? `/?${query}` : '/';
+}
+
+function syncUrl(mode = 'push') {
+  if (!state.connected || mode === 'none') return;
+  const target = buildRouteUrl();
+  const current = `${location.pathname}${location.search}`;
+  if (target === current) return;
+  if (mode === 'replace') history.replaceState({ page: state.page }, '', target);
+  else history.pushState({ page: state.page }, '', target);
+}
+
+function hasUnsavedChanges() {
+  if (!state.connected) return false;
+  if (state.page === 'detail' && state.taskDraft && state.taskBaseline) {
+    try {
+      return Object.keys(changesFrom(payload(state.taskDraft, false), state.taskBaseline)).length > 0;
+    } catch {
+      return true;
+    }
+  }
+  if (state.page === 'profile' && state.profileDraft && state.profile) {
+    return ['display_name', 'email', 'bio'].some(key =>
+      String(state.profileDraft[key] ?? '').trim() !== String(state.profile[key] ?? '').trim()
+    );
+  }
+  return false;
+}
+
+function guardNavigation(proceed) {
+  if (!hasUnsavedChanges()) {
+    proceed();
+    return;
+  }
+  state.pendingNavigation = proceed;
+  unsavedDialog.returnValue = '';
+  unsavedDialog.showModal();
+}
+
+async function restoreRouteFromLocation(historyMode = 'replace') {
+  const params = new URLSearchParams(location.search);
+  const requested = params.get('page') || 'today';
+  const validPages = new Set(['today', 'inbox', 'tasks', 'calendar', 'plans', 'profile', 'detail', 'review']);
+  const page = validPages.has(requested) ? requested : 'today';
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (page === 'today') {
+    const day = params.get('day');
+    state.todayDay = day && datePattern.test(day) ? day : dayKey(new Date());
+    show('today', null, historyMode);
+  } else if (page === 'tasks') {
+    const filter = params.get('filter');
+    const validFilters = new Set(['all', 'pending', 'todo', 'postponed', 'overdue', 'done']);
+    state.filter = validFilters.has(filter) ? filter : 'all';
+    state.search = '';
+    state.tagFilter = '';
+    show('tasks', null, historyMode);
+  } else if (page === 'calendar') {
+    const week = params.get('week');
+    state.weekStart = week && datePattern.test(week) ? weekStartFor(week) : weekStartFor();
+    show('calendar', null, historyMode);
+  } else if (page === 'detail') {
+    const tid = params.get('task');
+    if (tid && state.tasks.some(task => task.id === tid)) {
+      await openTask(tid, historyMode);
+    } else {
+      show('tasks', null, 'replace');
+    }
+  } else if (page === 'review') {
+    const sid = params.get('source');
+    if (sid && state.sources.some(src => src.id === sid)) {
+      await openSource(sid, historyMode);
+    } else {
+      show('inbox', null, 'replace');
+    }
+  } else {
+    show(page, null, historyMode);
+  }
+}
+
+async function connectWorkspace(profile) {
+  state.profile = profile;
+  state.connected = true;
+  state.settingUp = false;
+  await load();
+  await restoreRouteFromLocation('replace');
+}
+
+function clearWorkspace(forgetDraft = false) {
+  if (forgetDraft) sessionStorage.removeItem('lifepilot.draft');
+  setNotice('');
+  Object.assign(state, { page: 'today', todayDay: dayKey(new Date()), connected: false, profile: null, profileDraft: null, health: null,
+    sources: [], tasks: [], events: [], plans: {}, planWindow: null, eventDraft: {}, eventBaseline: null, editEventId: null,
+    source: null, taskId: null, taskDraft: null, taskBaseline: null, pendingNavigation: null, error: '', retry: null,
+    taskUpdates: [], quickDraft: null, quickKey: null, modalEvent: null, deletion: null });
+  if (forgetDraft) { state.draft = ''; state.draftImage = null; state.pendingSource = null; }
+  state.candidateDrafts.clear();
+  state.planChoices.clear();
+  for (const editor of [quickDialog, eventDialog, timelineDateDialog, dialog, unsavedDialog]) if (editor.open) editor.close('cancel');
+  if (`${location.pathname}${location.search}` !== '/') history.replaceState(null, '', '/');
+}
+
+accountEvents?.addEventListener('message', ({ data }) => {
+  if (data !== 'logout' || !state.connected) return;
+  clearWorkspace(true);
+  render();
+});
+
+async function loadPlans() {
+  const [events, plans] = await Promise.all([api('/calendar/events'), api('/plans/state')]);
+  state.events = events;
+  state.plans = plans;
+}
+
+function show(page, taskId = null, historyMode = 'push') {
+  state.page = page;
+  state.taskId = taskId;
+  state.taskDraft = null;
+  if (page !== 'profile') state.profileDraft = null;
+  state.taskBaseline = page === 'detail' ? state.tasks.find(task => task.id === taskId) : null;
+  state.error = '';
+  setNotice('');
+  state.retry = null;
+  syncUrl(historyMode);
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+function beginInput() {
+  show('inbox');
+  document.querySelector('#source-text')?.focus();
+}
+
+function openTaskSearch() {
+  state.filter = 'all';
+  state.tagFilter = '';
+  show('tasks');
+  document.querySelector('#task-search').focus();
+}
+
+async function openSource(id, historyMode = 'push') {
+  const [result, tasks] = await Promise.all([api(`/sources/${id}/extract`, 'POST'), api('/tasks')]);
+  state.tasks = tasks;
+  state.source = result;
+  state.page = 'review';
+  state.taskDraft = null;
+  state.profileDraft = null;
+  syncUrl(historyMode);
+  window.scrollTo({ top: 0 });
+}
+
+async function openTask(id, historyMode = 'push') {
+  state.taskUpdates = await api(`/tasks/${id}/updates`);
+  show('detail', id, historyMode);
+}
+
+function updateTask(task) {
+  const index = state.tasks.findIndex(item => item.id === task.id);
+  const changed = index < 0 || state.tasks[index].revision !== task.revision;
+  if (index < 0) state.tasks.unshift(task);
+  else state.tasks[index] = task;
+  if (state.page === 'detail' && state.taskId === task.id) state.taskBaseline = task;
+  if (changed) for (const key of ['confirmed', 'proposal']) if (state.plans[key]) state.plans[key] = { ...state.plans[key], is_stale: true };
+}
+
+function navigation() {
+  const items = [['today', '今日总览', 'today'], ['inbox', '信息收集箱', 'inbox'], ['tasks', '我的任务', 'tasks'], ['calendar', '周日历', 'calendar'], ['plans', '生活计划', 'clock']];
+  return `<nav class="home-dock" aria-label="主要导航"><span class="home-dock-selection" aria-hidden="true" hidden></span>${items.map(([page, label, name]) =>
+    `<button type="button" class="home-dock-item" data-action="nav" data-page="${page}" aria-label="${label}"><span class="home-dock-glyph">${icon(name, 21)}</span><span class="home-dock-label" aria-hidden="true">${label}</span></button>`
+  ).join('')}</nav>`;
+}
+
+function workspaceFooter() {
+  return `<footer class="home-footer" aria-label="工作空间控制">
+    <button type="button" class="icon-button" data-action="disconnect" aria-label="断开连接" title="断开连接" ${disabled()}>${icon('logout')}</button>
+  </footer>`;
+}
+
+function heading(title, subtitle, action = '') {
+  const today = new Date();
+  return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>${action || `<div class="head-meta"><strong>${new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(today)}</strong>${new Intl.DateTimeFormat('zh-CN', { weekday: 'long' }).format(today)}</div>`}</div>`;
+}
+
+function guide() {
+  return `<div class="rail-section"><h2>从碎片，到事务</h2><p class="rail-description">一条信息，经过你的确认才落定。</p>
+    <ol class="steps">${[['收下生活信息', '粘贴聊天、通知里的文字'], ['整理候选任务', '识别事项，保留原始依据'], ['由你修改确认', '补全细节，决定要不要做'], ['进入生活任务', '随时查看、修改与完成']].map(([title, text], i) => `<li><span class="step-number">${i + 1}</span><div><strong>${title}</strong><p>${text}</p></div></li>`).join('')}</ol>
+  </div>`;
+}
+
+function trustNote() {
+  const aiActive = Boolean(state.health?.llm_configured);
+  const ocrActive = Boolean(state.health?.ocr_available);
+  const desc = aiActive && ocrActive
+    ? '当前已启用本地中文 OCR 识图 + 大模型结构化抽取与原文证据锚定核验，并结合夜间作息、场馆开放时段与同地点顺路连办排程。'
+    : aiActive
+      ? '当前已启用大模型解析与原文证据锚定核验，并结合夜间作息、场馆开放时段与同地点顺路连办排程。'
+      : ocrActive
+        ? '当前使用本地中文 OCR 识图 + 确定性规则引擎与时空顺路排程；在服务端配置 LLM_API_KEY 后即可开启大模型语义抽取。'
+        : '当前使用离线确定性规则引擎与时空顺路排程；在服务端配置 LLM_API_KEY 后即可开启大模型语义抽取。';
+  return `<details class="quiet-note expandable-text"><summary>${icon('shield', 18)}决定权，始终在你</summary><div><p>未确认的信息不会进入正式任务。不确定的时间、地点和耗时，会留给你补充。</p><p>${desc}</p></div></details>`;
+}
+
+function rail() {
+  return `<aside class="right-rail" aria-label="使用提示与最近来源">${guide()}<div><div class="recent-heading"><h2>最近收集</h2><button class="text-button" type="button" data-action="nav" data-page="inbox" aria-label="查看全部来源" ${disabled()}>${icon('arrow', 16)}</button></div>
+    ${state.sources.length ? `<div class="recent-stack" aria-label="最近收集的来源">${state.sources.slice(0, 3).map(source => `<button type="button" class="recent-source" data-action="source" data-id="${source.id}" aria-label="查看来源：${esc(source.text.slice(0, 30))}" ${disabled()}><span>${esc(source.text)}</span><small>${esc(date(source.created_at))}</small></button>`).join('')}</div>` : '<p class="rail-description">主动提供的生活信息，会保存在收集箱里。</p>'}</div>${trustNote()}</aside>`;
+}
+
+function empty(title, message, action = '') {
+  return `<div class="empty-state"><div class="empty-symbol">${icon('inbox', 26)}</div><h2>${esc(title)}</h2><p>${esc(message)}</p>${action}</div>`;
+}
+
+function tasksList(now = new Date()) {
+  const query = state.search.trim().toLowerCase();
+  const tasks = state.tasks.filter(task => taskMatchesStatus(task, state.filter, now) && (!state.tagFilter || (task.tags || []).includes(state.tagFilter)) && `${task.title} ${task.location || ''} ${(task.tags || []).join(' ')} ${task.notes || ''}`.toLowerCase().includes(query))
+    .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.deadline ? new Date(a.deadline).getTime() : Infinity) - (b.deadline ? new Date(b.deadline).getTime() : Infinity));
+  if (state.taskView === 'board') return `<div class="task-board">${[['todo', '待办'], ['postponed', '延期'], ['done', '已完成']].map(([status, label]) => `<section class="board-column" data-board-status="${status}"><h2><span class="board-status-dot ${status}"></span>${label}<small>${tasks.filter(t => t.status === status).length}</small></h2>${tasks.filter(t => t.status === status).map(task => `<article class="board-task"><button class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><strong>${esc(task.title)}</strong><small>${esc(date(task.deadline))}</small><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>${task.notes ? `<p>${esc(task.notes.slice(0, 90))}</p>` : ''}</button><button class="text-button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 14)}${status === 'done' ? '恢复待办' : '完成任务'}</button></article>`).join('') || '<p class="board-empty">这里暂时没有任务</p>'}</section>`).join('')}</div>`;
+  return tasks.length ? `<div class="panel"><div class="task-group-label">${icon('tasks', 14)}${state.filter === 'done' ? '已经完成的事' : '已确认的生活事务'}<span>· ${tasks.length} 项</span></div>${tasks.map(task => `<article class="task-row ${task.status === 'done' ? 'done' : ''}">
+    <button type="button" class="check-button ${task.status === 'done' ? 'checked' : ''}" data-action="toggle" data-id="${task.id}" aria-label="${task.status === 'done' ? '恢复待办' : '标记完成'}：${esc(task.title)}" aria-pressed="${task.status === 'done'}" ${disabled()}>${task.status === 'done' ? icon('check', 15) : ''}</button>
+    <button type="button" class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><div class="task-title-line"><span class="task-title">${esc(task.title)}</span>${task.priority === 'high' ? '<span class="tag warning">高优先级</span>' : task.status === 'postponed' ? '<span class="tag warning">已延期</span>' : ''}</div>
+      <span class="task-meta"><span class="${taskMatchesStatus(task, 'overdue', now) ? 'overdue' : ''}">${icon('calendar', 14)}${esc(date(task.deadline))}</span><span>${icon('location', 14)}${esc(task.location || '地点待补充')}</span><span>${icon('clock', 14)}${task.duration_minutes ? `${task.duration_minutes} 分钟` : '耗时待补充'}</span></span><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>
+    </button><span class="task-chevron">${icon('arrow', 16)}</span></article>`).join('')}</div>` : `<div class="panel">${empty(state.search || state.filter !== 'all' ? '没有找到匹配的任务' : '给生活里的小事，一个落点', state.search || state.filter !== 'all' ? '换个关键词或筛选条件试试。' : '把一条生活信息放进收集箱，确认后就会出现在这里。', state.search || state.filter !== 'all' ? '' : `<button type="button" class="button secondary" data-action="new">${icon('plus', 16)}添加第一条信息</button>`)}</div>`;
+}
+
+function taskPage() {
+  const now = new Date();
+  return `${heading('我的任务', '留出精力享受生活，把琐事在这里安放。', `<button type="button" class="button" data-action="new" ${disabled()}>${icon('plus')}新增事务</button>`)}
+    <div class="content-grid"><div class="content-main"><div class="task-toolbar"><div class="filters" aria-label="任务状态筛选">${[['all', '全部'], ['pending', '未完成'], ['todo', '待办'], ['postponed', '延期'], ['overdue', '逾期'], ['done', '已完成']].map(([value, label]) => `<button type="button" class="filter ${state.filter === value ? 'active' : ''}" data-action="filter" data-filter="${value}" aria-pressed="${state.filter === value}" ${disabled()}>${label}<span>${state.tasks.filter(t => taskMatchesStatus(t, value, now)).length}</span></button>`).join('')}</div><label class="search-box">${icon('search', 16)}<input type="search" name="search" autocomplete="off" aria-label="搜索任务" placeholder="名称、地点、标签或备注…" id="task-search" value="${esc(state.search)}" ${disabled()}></label></div>
+    <div class="task-view-toolbar"><div class="view-switch"><button data-action="task-view" data-view="list" aria-label="列表视图" aria-pressed="${state.taskView === 'list'}" ${disabled()}>列表</button><button data-action="task-view" data-view="board" aria-label="看板视图" aria-pressed="${state.taskView === 'board'}" ${disabled()}>看板</button></div><select class="field-input tag-select" id="tag-filter" aria-label="筛选标签" ${disabled()}><option value="">全部标签</option>${[...new Set(state.tasks.flatMap(t => t.tags || []))].map(tag => `<option ${state.tagFilter === tag ? 'selected' : ''} value="${esc(tag)}">${esc(tag)}</option>`).join('')}</select><button class="text-button" data-action="quick-add" ${disabled()}>${icon('plus', 16)}直接建任务</button></div><div id="task-results">${tasksList(now)}</div><p class="list-footer">${icon('shield', 14)}只收录你确认过的任务，原始信息始终可追溯。</p></div>${rail()}</div>`;
+}
+
+function sourceRow(source) {
+  const saved = state.tasks.filter(task => task.source_id === source.id).length;
+  return `<article class="source-row" data-source-row="${source.id}"><div class="source-row-head"><span class="source-date">${icon(source.has_image ? 'image' : 'file', 15)}${esc(date(source.created_at))}${source.has_image ? '<span class="tag">截图</span>' : ''}</span><span class="tag ${saved ? 'success' : ''}">${saved ? `已确认 ${saved} 项` : source.candidates ? `${source.candidates.length} 项候选` : '待整理'}</span></div><p class="source-text">${esc(source.text)}</p><div class="source-actions"><button type="button" class="text-button" data-action="source" data-id="${source.id}" ${disabled()}>${source.candidates ? '查看候选任务' : '整理这条信息'}${icon('arrow', 15)}</button><button type="button" class="text-button danger-text" data-action="delete-source" data-id="${source.id}" ${disabled()}>删除来源</button></div></article>`;
+}
+
+function inboxPage() {
+  const imgHint = state.health?.vision_enabled
+    ? '将使用多模态视觉模型自动识别截图内容'
+    : state.health?.ocr_available
+      ? (state.health?.llm_configured ? '将自动进行本地中文 OCR 识图并交由 AI 提取任务' : '将自动进行本地中文 OCR 识图并用规则引擎提取任务')
+      : state.health?.llm_configured
+        ? '当前大模型仅支持文本，提交后可对照截图核对录入（可配置 LLM_VISION_MODEL 开启识图）'
+        : '当前为离线规则模式，提交后可对照截图核对录入';
+  return `${heading('信息收集箱', '先收下零散的文字或通知截图，再把它整理成清楚的事。')}<div class="content-grid"><div class="content-main"><form id="source-form" autocomplete="off" class="panel panel-padding composer"><div class="composer-heading">${icon('inbox', 20)}<h2><label for="source-text">生活信息</label></h2></div><textarea class="field-input" id="source-text" name="text" maxlength="10000" placeholder="例如：明天下午五点前去图书馆还书，周五之前取快递。也可直接 Ctrl+V 粘贴聊天或取件码截图。" ${disabled()}>${esc(state.draft)}</textarea>${state.draftImage ? `<div class="image-attachment"><img src="${state.draftImage.previewUrl}" alt="待识别截图预览"><div class="image-attachment-meta"><strong>${esc(state.draftImage.name)}</strong><small>${imgHint}</small></div><button type="button" class="text-button danger-text" data-action="clear-image" ${disabled()}>移除截图</button></div>` : ''}<div class="composer-bottom"><div class="composer-help"><span id="draft-counter">${state.draft.length} / 10000</span><input type="file" id="source-image-input" accept="image/png,image/jpeg,image/webp" hidden><button class="text-button" type="button" data-action="pick-image" ${disabled()}>${icon('image', 15)}上传截图</button><button class="text-button" type="button" data-action="example" ${disabled()}>试填一条示例</button></div><button type="submit" class="button" ${disabled()}>提取候选任务${icon('arrow', 16)}</button></div></form>
+    <div class="section-heading"><h2>已收集的信息</h2><small>${state.sources.length} 条来源</small></div><div class="panel">${state.sources.length ? state.sources.map(sourceRow).join('') : empty('收集箱还是空的', '粘贴聊天、通知文字或上传截图。这里不会主动读取你的其他应用。')}</div></div>${rail()}</div>`;
+}
+
+function fields(task, prefix, locked = false) {
+  const off = key => state.busy || locked || (task.updateTaskId && !(task.updateFields || []).includes(key)) ? 'disabled' : '';
+  return `<div class="form-grid"><div class="field full"><label for="${prefix}-title">任务名称</label><input class="field-input" id="${prefix}-title" name="title" value="${esc(task.title)}" required maxlength="200" ${off('title')}></div>
+    <div class="field"><label for="${prefix}-location">地点</label><input class="field-input" id="${prefix}-location" name="location" value="${esc(task.location || '')}" maxlength="200" placeholder="待补充，可留空" ${off('location')}></div>
+    <div class="field"><label for="${prefix}-deadline">截止时间</label><input class="field-input" type="datetime-local" step="any" id="${prefix}-deadline" name="deadline" value="${esc(task.deadlineLocal ?? localInput(task.deadline))}" data-original="${esc(task.originalDeadline ?? task.deadline ?? '')}" ${off('deadline')}><small>设备本地时间 · ${esc(timezone)}</small></div>
+    <div class="field"><label for="${prefix}-duration">预计耗时（分钟）</label><input class="field-input" type="number" id="${prefix}-duration" name="duration_minutes" min="1" max="1440" step="1" value="${esc(task.duration_minutes ?? '')}" placeholder="1–1440，可留空" ${off('duration_minutes')}></div>
+    <div class="field"><label for="${prefix}-priority">优先级</label><select class="field-input" id="${prefix}-priority" name="priority" ${off('priority')}>${[['normal', '普通'], ['high', '高'], ['low', '低']].map(([value, name]) => `<option value="${value}" ${task.priority === value ? 'selected' : ''}>${name}</option>`).join('')}</select></div><div class="field full"><label for="${prefix}-tags">标签</label><input class="field-input" id="${prefix}-tags" name="tags" value="${esc(task.tagsLocal ?? (task.tags || []).join(', '))}" placeholder="例如：生活, 学习（最多5个，每个20字）" ${off('tags')}></div><div class="field full"><label for="${prefix}-notes">备注</label><textarea class="field-input" id="${prefix}-notes" name="notes" rows="3" maxlength="4000" placeholder="把需要带的物品、准备步骤或其他细节留在这里。" ${off('notes')}>${esc(task.notes || '')}</textarea></div></div>`;
+}
+
+function originalPanel(source, evidence) {
+  const engineMap = {
+    'llm-multimodal-v1': 'AI 大模型解析',
+    'llm-ocr-v1': 'AI + 本地 OCR',
+    'rules-ocr-v1': '本地 OCR + 规则',
+    'rules-v1': '规则解析'
+  };
+  const engineLabel = engineMap[source?.extractor] || '规则解析';
+  const preview = source?.image_data && source?.image_mime
+    ? `<img class="source-preview-image" src="data:${esc(source.image_mime)};base64,${esc(source.image_data)}" alt="来源截图预览">`
+    : '';
+  const ocrBlock = source?.ocr_text
+    ? `<div class="ocr-text-box"><small>截图 OCR 识别原文（${esc(source.ocr_engine || 'local-ocr')}）</small><p class="source-text">${esc(source.ocr_text)}</p></div>`
+    : '';
+  return `<div class="original-panel"><h2>${icon(source?.has_image ? 'image' : 'file', 18)} 原始信息</h2>${preview}${ocrBlock}<p class="source-text">${esc(source?.text || evidence || '来源已发生变化，请刷新后查看。')}</p>${source ? `<div class="original-meta"><span>收集于 ${esc(date(source.created_at))}</span><span>来源时区 · ${esc(source.timezone)}</span><span>引擎 · ${engineLabel}</span></div>` : ''}</div>`;
+}
+
+function reviewPage() {
+  const source = state.source;
+  const confirmed = new Set(source.confirmed_indices);
+  return `<button type="button" class="text-button back-button" data-action="nav" data-page="inbox" ${disabled()}>${icon('back', 16)}返回收集箱</button>${heading('确认候选任务', '检查信息，补全细节。只有你确认的事项才会保存。')}
+  <div class="content-grid"><div class="content-main">${source.candidates.length ? `<div class="panel review-progress" data-source="${source.id}" data-progress="${confirmed.size}" data-total="${source.candidates.length}">
+    <div><strong>候选确认进度</strong><span>${confirmed.size} / ${source.candidates.length}</span></div>
+    <div class="review-track" role="progressbar" aria-label="候选确认进度" aria-valuemin="0" aria-valuemax="${source.candidates.length}" aria-valuenow="${confirmed.size}"><span></span></div>
+  </div>` : ''}${source.candidates.length ? source.candidates.map((candidate, index) => {
+    const locked = confirmed.has(index);
+    const draft = locked ? candidate : state.candidateDrafts.get(`${source.id}:${index}`) || candidate;
+    const confidenceTag = candidate.confidence != null ? `<span class="tag">置信度 ${Math.round(candidate.confidence * 100)}%</span>` : '';
+    const ungroundedTag = candidate.evidence_grounded === false ? '<span class="tag warning">证据需人工核对</span>' : '';
+    return `<form class="panel panel-padding candidate" data-candidate="${index}"><div class="candidate-heading"><h2>候选任务 ${index + 1}</h2><div class="candidate-badges">${confidenceTag}${ungroundedTag}<span class="tag ${locked ? 'success' : 'warning'}">${locked ? `${icon('check', 12)}已确认保存` : '等待你的确认'}</span></div></div><div class="evidence"><small>提取依据</small><p>${esc(candidate.evidence)}</p></div>
+      ${!locked ? `<section class="key-questions" data-questions>${keyQuestions(candidate, draft)}</section>${updateControls(candidate, draft, index)}` : ''}
+      ${fields(draft, `candidate-${index}`, locked)}
+      ${!locked ? `<div data-update-preview>${updatePreview(draft)}</div>` : ''}
+      <div class="form-footer"><small class="muted">${locked ? '修改已保存的内容，请前往我的任务。' : '不确定的字段可以留空；缺少耗时的任务暂不能排程。'}</small>${locked ? `<button class="button secondary" type="button" data-action="nav" data-page="tasks" ${disabled()}>前往我的任务${icon('arrow', 15)}</button>` : `<button class="button" type="submit" ${disabled()}>${icon('check', 16)}${draft.updateTaskId ? '更新所选任务' : '确认并保存'}</button>`}</div></form>`;
+  }).join('') : `<div class="panel">${empty('没有提取到候选任务', '请在收集箱中提供包含具体事项的文字或清晰截图。')}</div>`}</div><aside class="right-rail">${originalPanel(source)}${trustNote()}</aside></div>`;
+}
+
+const fieldLabels = { title: '任务名称', deadline: '截止时间', location: '地点', duration_minutes: '预计耗时', priority: '优先级', tags: '标签', notes: '备注', status: '状态' };
+const fieldValue = (key, value) => value === null || value === undefined || value === '' ? '未设置' : key === 'deadline' ? planDate(value) : key === 'duration_minutes' ? `${value} 分钟` : key === 'priority' ? ({ low: '低', normal: '普通', high: '高' }[value] || value) : key === 'status' ? statusLabel(value) : value;
+
+function keyQuestions(candidate, draft) {
+  const target = state.tasks.find(t => t.id === draft.updateTaskId);
+  const questions = (candidate.review?.questions || []).filter(q => {
+    if (q.field === 'resolution') return !draft.updateTaskId;
+    if (target && !(draft.updateFields || []).includes(q.field) && target[q.field]) return false;
+    return q.field === 'deadline' ? !(draft.deadlineLocal || draft.deadline) : !draft[q.field];
+  });
+  return questions.length ? `<h3>先核对影响安排的关键信息</h3>${questions.map(q => `<p><strong>${esc(q.title)}</strong><small>${esc(q.reason)}</small></p>`).join('')}<small>有限规则提示，不代表模型判断；其他空字段可稍后补充。</small>` : '<p>当前没有额外关键核对项；请继续核对下方字段与原文。</p>';
+}
+
+function updateControls(candidate, draft, index) {
+  const related = candidate.review?.related_tasks || [];
+  const ids = new Set(related.map(t => t.id));
+  const tasks = state.tasks.filter(t => t.source_id !== state.source.id).sort((a, b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
+  return `<div class="field resolution-field"><label for="resolution-${index}">这条消息如何处理</label><select class="field-input" name="update_task_id" id="resolution-${index}" ${disabled()}><option value="">创建新任务</option>${draft.updateTaskId && !tasks.some(t => t.id === draft.updateTaskId) ? `<option value="${esc(draft.updateTaskId)}" selected disabled>原目标任务已删除，请重新选择</option>` : ''}${tasks.map(t => `<option value="${t.id}" ${draft.updateTaskId === t.id ? 'selected' : ''}>更新：${esc(t.title)}${ids.has(t.id) ? '（可能关联）' : ''}</option>`).join('')}</select>
+    <small>${related.length ? related.map(t => `${esc(t.title)}：${esc(t.reason)}`).join('<br>') : '如是已有事项的新通知，可以手动选择对应任务。'} 系统不会自动合并。</small></div>
+    ${draft.updateTaskId ? `<fieldset class="update-fields"><legend>选择需要更新的字段</legend><div class="update-field-actions"><button type="button" class="text-button" data-action="toggle-fields" ${disabled()}>${draft.updateFields?.length === Object.keys(fieldLabels).length - 1 ? '取消全选' : '全选字段'}</button></div>${Object.keys(fieldLabels).filter(key => key !== 'status').map(key => `<label><input type="checkbox" name="update_field" value="${key}" ${(draft.updateFields || []).includes(key) ? 'checked' : ''} ${disabled()}>更新${fieldLabels[key]}</label>`).join('')}<small>仅覆盖勾选字段。清空并勾选会清除该字段；未勾选保持原任务当前值。</small></fieldset>` : ''}`;
+}
+
+function updatePreview(draft) {
+  if (!draft.updateTaskId) return '';
+  const task = state.tasks.find(t => t.id === draft.updateTaskId);
+  if (!task) return '<p class="plan-warning">目标任务已不存在，请重新选择。</p>';
+  const deadline = draft.deadlineLocal !== undefined ? draft.deadlineLocal || null : draft.deadline;
+  const values = { ...draft, deadline };
+  return `<section class="update-preview"><h3>更新前后核对：${esc(task.title)}</h3>${draft.updateRevision !== task.revision ? '<p class="plan-warning">任务已变化，请重新选择目标并核对。</p>' : ''}
+    ${(draft.updateFields || []).length ? `<dl>${draft.updateFields.map(key => `<div><dt>${fieldLabels[key]}</dt><dd>${esc(fieldValue(key, task[key]))} → ${esc(fieldValue(key, values[key]))}</dd></div>`).join('')}</dl>` : '<p>请至少勾选一个需要更新的字段。</p>'}${draft.updateRevision !== task.revision ? `<button class="button secondary" type="button" data-action="review-latest-task" data-id="${task.id}" ${disabled()}>使用最新版本重新核对</button>` : ''}<small>原始证据保留，这条消息将另记为变更依据。</small></section>`;
+}
+
+function updateHistory() {
+  return `<section class="panel panel-padding planning-section" data-update-history><h2>消息变更记录</h2>${state.taskUpdates.length ? state.taskUpdates.map(entry => `<article class="history-entry"><time>${esc(planDate(entry.created_at))}</time><p class="source-text">${esc(entry.source_text)}</p><dl>${Object.keys(entry.changes).map(key => `<div><dt>${fieldLabels[key] || esc(key)}</dt><dd>${esc(fieldValue(key, entry.before_data[key]))} → ${esc(fieldValue(key, entry.after_data[key]))}</dd></div>`).join('')}</dl><button class="text-button" data-action="source" data-id="${entry.source_id}" ${disabled()}>查看变更来源</button></article>`).join('') : '<p class="plan-hint">还没有通过新消息更新过这项任务。</p>'}</section>`;
+}
+
+function detailPage() {
+  const task = state.tasks.find(task => task.id === state.taskId);
+  if (!task) { state.page = 'tasks'; return taskPage(); }
+  const source = state.sources.find(source => source.id === task.source_id);
+  return `<button type="button" class="text-button back-button" data-action="nav" data-page="tasks" ${disabled()}>${icon('back', 16)}返回我的任务</button>${heading(task.title, '你的安排，随时都可以调整。')}<div class="content-grid"><div class="content-main"><div class="panel panel-padding"><h2>任务详情</h2><div class="detail-status"><span class="tag ${task.status === 'done' ? 'success' : task.status === 'postponed' ? 'warning' : ''}">${statusLabel(task.status)}</span><span class="muted">来自你主动提供的生活信息</span></div><form id="task-form" autocomplete="off">${fields(state.taskDraft || task, 'task')}<div class="form-footer"><small class="muted">保存不会改变原始来源和证据。</small><button class="button" type="submit" ${disabled()}>保存修改</button></div></form>
+    <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><p class="rail-description">延期仅记录状态，当前版本不会自动修改时间或重新排程。</p><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>${updateHistory()}</div><aside class="right-rail">${originalPanel(source, task.evidence)}<div class="quiet-note"><h3>这项任务的依据</h3><p>${esc(task.evidence)}</p></div>${trustNote()}</aside></div>`;
+}
+
+function avatar() {
+  return `<span class="profile-avatar" aria-hidden="true">${esc(Array.from(state.profile.display_name)[0].toUpperCase())}</span>`;
+}
+
+function profileEntry() {
+  return `<button type="button" class="icon-button profile-entry" data-action="nav" data-page="profile" aria-label="个人中心" title="个人中心" ${state.page === 'profile' ? 'aria-current="page"' : ''} ${disabled()}>${avatar()}</button>`;
+}
+
+function brandSignature() {
+  return `<div class="brand-signature">${state.connected ? profileEntry() : ''}<div class="brand-wordmark" role="img" aria-label="拾序 LifePilot">
+    <img src="/brand-mark.png" alt="" width="44" height="44">
+    <span class="brand-signature-text"><strong>拾序</strong><small lang="en">LifePilot</small></span>
+  </div></div>`;
+}
+
+function accessPage(feedback) {
+  const setup = state.settingUp;
+  return `<div class="auth-layout"><section class="auth-panel" aria-labelledby="access-title">
+    <h1 id="access-title">${setup ? '设置本机账号' : '登录你的工作空间'}</h1>
+    <p>${setup ? '用旧访问密钥确认工作空间归属，再设置今后登录用的账号和密码。' : '用账号和密码登录，继续整理你的日程和任务。'}</p>
+    ${feedback}
+    <form id="connection-form">
+      ${setup ? `<div class="field"><label for="setup-key">旧访问密钥</label><input class="field-input" id="setup-key" name="setup_key" type="password" required maxlength="512" autocomplete="off" ${disabled()}></div>` : ''}
+      <div class="field"><label for="account-username">账号</label><input class="field-input" id="account-username" name="username" value="${esc(state.authUsername)}" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" ${disabled()}>${setup ? '<small>3–32 个字符，可使用英文字母、数字、点、连字符和下划线。</small>' : ''}</div>
+      <div class="field"><label for="account-password">密码</label><input class="field-input" id="account-password" name="password" type="password" required ${setup ? 'minlength="12"' : ''} maxlength="128" autocomplete="${setup ? 'new-password' : 'current-password'}" ${disabled()}>${setup ? '<small>至少 12 个字符。</small>' : ''}</div>
+      ${setup ? `<div class="field"><label for="setup-confirm-password">确认密码</label><input class="field-input" id="setup-confirm-password" name="confirm_password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" ${disabled()}></div>` : ''}
+      <button type="submit" class="button" ${disabled()}>${state.busy ? (setup ? '正在设置…' : '正在登录…') : (setup ? '设置账号并登录' : '登录工作空间')}
+        <span class="auth-button-mark" aria-hidden="true">${state.busy ? `<span class="auth-wait-dots">${'<i></i>'.repeat(5)}</span>` : icon('arrow', 16)}</span>
+      </button>
+    </form>
+    ${state.initialized === false ? `<div class="auth-note"><button type="button" class="text-button" data-action="switch-setup" ${disabled()}>${setup ? '返回登录' : '首次设置账号'}</button></div>` : ''}
+  </section></div>`;
+}
+
+function profilePage() {
+  const values = state.profileDraft || state.profile;
+  return `${heading('个人中心', '管理个人资料和登录密码。')}
+    <div class="profile-layout">
+      <section class="panel panel-padding profile-summary" aria-label="账号概览">
+        ${avatar()}<h2>${esc(state.profile.display_name)}</h2><p class="muted">@${esc(state.profile.username)}</p>
+        <button type="button" class="text-button" data-action="disconnect" ${disabled()}>${icon('logout', 16)}退出登录</button>
+      </section>
+      <div class="profile-settings">
+        <section class="panel panel-padding" aria-labelledby="profile-details"><h2 id="profile-details">个人资料</h2>
+          <form id="profile-form"><div class="form-grid">
+            <div class="field"><label for="profile-name">昵称</label><input class="field-input" id="profile-name" name="display_name" value="${esc(values.display_name)}" maxlength="40" required autocomplete="nickname" ${disabled()}></div>
+            <div class="field"><label for="profile-email">邮箱（选填）</label><input class="field-input" id="profile-email" name="email" type="email" value="${esc(values.email)}" maxlength="254" autocomplete="email" ${disabled()}></div>
+            <div class="field full"><label for="profile-bio">简介（选填）</label><textarea class="field-input" id="profile-bio" name="bio" maxlength="160" rows="3" ${disabled()}>${esc(values.bio)}</textarea></div>
+          </div><div class="form-footer"><button class="button" type="submit" ${disabled()}>保存个人资料</button></div></form>
+        </section>
+        <section class="panel panel-padding" aria-labelledby="workspace-look"><h2 id="workspace-look">工作台外观</h2>
+          <div class="workspace-preferences">
+            <div class="preference-row"><span>主题</span><button type="button" class="button secondary" data-action="switch-theme" aria-pressed="${state.settings.dark}" ${disabled()}>${state.settings.dark ? '切换为浅色' : '切换为深色'}</button></div>
+            <label class="preference-row">在周日历显示安排的任务<input type="checkbox" role="switch" name="showTasks" ${state.settings.showTasks ? 'checked' : ''} ${disabled()}></label>
+            <label class="preference-row">在周日历显示已完成的安排<input type="checkbox" role="switch" name="showCompleted" ${state.settings.showCompleted ? 'checked' : ''} ${!state.settings.showTasks ? 'disabled' : disabled()}></label>
+          </div>
+        </section>
+        <section class="panel panel-padding" aria-labelledby="profile-security"><h2 id="profile-security">账号安全</h2>
+          <form id="password-form"><div class="form-grid">
+            <div class="field full"><label for="current-password">当前密码</label><input class="field-input" id="current-password" name="current_password" type="password" required maxlength="128" autocomplete="current-password" ${disabled()}></div>
+            <div class="field"><label for="new-password">新密码</label><input class="field-input" id="new-password" name="new_password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" ${disabled()}><small>至少 12 个字符。</small></div>
+            <div class="field"><label for="confirm-password">确认新密码</label><input class="field-input" id="confirm-password" name="confirm_password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" ${disabled()}></div>
+          </div><div class="form-footer"><small class="muted">修改密码后，其他已登录会话需要重新登录。</small><button class="button" type="submit" ${disabled()}>修改密码</button></div></form>
+        </section>
+      </div>
+    </div>`;
+}
+
+function renderEditors() {
+  if (quickDialog.open) quickDialog.innerHTML = `<form id="quick-form" autocomplete="off"><div class="editor-heading"><div><h2 id="quick-dialog-title">快速新增任务</h2></div><button type="button" class="icon-button" data-action="close-quick" aria-label="关闭快速新增" ${disabled()}>${icon('close')}</button></div><p class="editor-help">已经想清楚的事，直接记下来。保存后成为正式任务，原文仍可追溯。</p>${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}${fields(state.quickDraft, 'quick')}<div class="editor-footer"><button type="button" class="button secondary" data-action="close-quick" ${disabled()}>取消</button><button class="button" ${disabled()}>${state.busy ? '正在保存…' : '保存任务'}</button></div></form>`;
+  if (eventDialog.open && state.modalEvent) {
+    const { id, draft } = state.modalEvent;
+    eventDialog.innerHTML = `<form id="event-modal-form" autocomplete="off"><div class="editor-heading"><div><h2 id="event-modal-title">${id ? '编辑固定日程' : '添加固定日程'}</h2></div><button type="button" class="icon-button" data-action="close-event-modal" aria-label="关闭日程编辑" ${disabled()}>${icon('close')}</button></div><p class="editor-help">为课程、约定或重要时刻，留出一段不可移动的时间。</p>${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}<div class="form-grid"><div class="field full"><label for="modal-event-name">日程名称</label><input id="modal-event-name" class="field-input" name="title" maxlength="200" value="${esc(draft.title || '')}" required ${disabled()}></div>${[['start_at', '日程开始'], ['end_at', '日程结束']].map(([key, label]) => `<div class="field"><label for="modal-${key}">${label}</label><input class="field-input" id="modal-${key}" name="${key}" type="datetime-local" step="any" value="${esc(draft[key])}" required ${disabled()}></div>`).join('')}</div><div class="editor-footer"><button type="button" class="button secondary" data-action="close-event-modal" ${disabled()}>取消</button><button class="button" ${disabled()}>保存日程</button></div></form>`;
+  }
+}
+
+function openQuick() {
+  state.error = ''; setNotice(''); state.retry = null;
+  state.quickDraft ||= { title: '', location: '', deadline: null, duration_minutes: null, priority: 'normal', tags: [], notes: '' };
+  state.quickKey ||= crypto.randomUUID();
+  editorOpeners.set(quickDialog, focusTarget());
+  quickDialog.showModal(); renderEditors(); quickDialog.querySelector('[name="title"]').focus();
+}
+
+function openEvent(id, day = dayKey(new Date())) {
+  const event = id ? state.events.find(item => item.id === id) : null;
+  if (id && !event) return;
+  state.error = ''; setNotice(''); state.retry = null;
+  state.modalEvent = { id, baseline: event, key: crypto.randomUUID(), draft: event ? { title: event.title, start_at: localInput(event.start_at), end_at: localInput(event.end_at) } : { title: '', start_at: `${day}T09:00`, end_at: `${day}T10:00` } };
+  editorOpeners.set(eventDialog, focusTarget());
+  eventDialog.showModal(); renderEditors(); eventDialog.querySelector('[name="title"]').focus();
+}
+
+const workspaceContext = () => ({ state, esc, icon, disabled, heading, date });
+
+const planDate = value => new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
+const slot = item => item ? `${planDate(item.start_at)} — ${planDate(item.end_at)}` : '无安排';
+function planCard(plan, kind) {
+  if (!plan) return '';
+  const proposal = kind === 'proposal';
+  const alternatives = plan.alternatives || [];
+  const selected = state.planChoices.get(plan.id) || plan.selected_option || 'stable';
+  if (proposal) plan = { ...plan, ...(alternatives.find(item => item.key === selected) || {}) };
+  const labels = { added: '新增安排', moved: '时间调整', removed: '移出安排', unchanged: '保留原安排' };
+  return `<section class="panel panel-padding planning-section" data-plan-kind="${kind}">
+    <h2>${proposal ? '待确认方案' : '已确认计划'}</h2><p class="plan-hint">${slot(plan)} · 缓冲 ${plan.buffer_minutes} 分钟</p>
+    ${proposal && alternatives.length ? `<div class="plan-options"><h3>选择调整取舍</h3><p>两种规则策略的结果，仅确认当前选中方案，不保证全局最优。</p>${alternatives.map(item => `<button type="button" class="button secondary" data-action="choose-plan" data-id="${plan.id}" data-option="${item.key}" aria-pressed="${selected === item.key}" ${disabled()}>${esc(item.label)}</button>`).join('')}<dl>${alternatives.map(item => `<div><dt>${esc(item.label)}</dt><dd>${metricsText(item.metrics)}</dd></div>`).join('')}</dl></div>` : proposal && plan.base_plan_id ? '<p class="plan-hint">保留原安排与重新安排得到相同的任务时段。</p>' : ''}
+    ${plan.metrics ? `<p class="plan-metrics" data-plan-metrics>${proposal ? '当前选择' : '确认结果'}：${metricsText(plan.metrics)}${!proposal && plan.selected_option ? ` · ${plan.selected_option === 'rebuild' ? '重新安排' : '保留原安排'}` : ''}</p>` : ''}
+    ${plan.is_stale ? '<p class="plan-warning">任务或日程已变化。请重新生成或局部调整后再确认。</p>' : ''}
+    ${!plan.items.length ? '<p class="plan-hint">暂无可安排的任务。</p>' : `<ol class="plan-list">${plan.items.map(item => `<li><strong>${esc(item.title)}${item.chained_with_previous ? ` <span class="tag success">顺路连办 · 省 ${item.buffer_saved_minutes || 0} 分钟</span>` : ''}</strong><time>${esc(slot(item))}</time><small>${esc(item.location || '地点待补充')}${item.venue_hours ? ` · 开放 ${esc(item.venue_hours)}` : ''}</small></li>`).join('')}</ol>`}
+    ${plan.fixed_events.length ? `<p class="plan-hint">已避开固定日程：${plan.fixed_events.map(e => esc(e.title)).join('、')}</p>` : ''}
+    ${plan.unscheduled.length ? `<details class="plan-changes"><summary>未安排事项 · ${plan.unscheduled.length} 项（展开查看原因）</summary><ul class="plan-list">${plan.unscheduled.map(item => `<li><strong>${esc(item.title)}</strong><small>${esc(item.reason)}</small></li>`).join('')}</ul></details>` : ''}
+    ${proposal && plan.base_plan_id ? `<details class="plan-changes" open><summary>调整依据与前后对比</summary>${plan.changes.map(change => `<div><strong>${esc(change.title)}</strong><span class="tag">${labels[change.kind]}</span><p>${esc(slot(change.before))} → ${esc(slot(change.after))}</p><small>${esc(change.reason)}</small></div>`).join('')}</details>` : ''}
+    <p class="plan-hint">${plan.warnings.map(esc).join(' ')}</p>
+    <div class="detail-actions">${proposal ? `<button class="button" data-action="confirm-plan" data-id="${plan.id}" ${state.busy || plan.is_stale ? 'disabled' : ''}>确认方案</button><button class="button secondary" data-action="reject-plan" data-id="${plan.id}" ${disabled()}>取消方案</button>` : `<button class="button secondary" data-action="replan" data-id="${plan.id}" ${disabled()}>局部调整</button>`}</div>
+  </section>`;
+}
+
+const metricsText = metrics => `已安排 ${metrics.scheduled_count} 项 · 未安排 ${metrics.unscheduled_count} 项 · 移动 ${metrics.moved_count} 项 · 累计移动 ${metrics.shift_minutes} 分钟${metrics.saved_buffer_minutes ? ` · 顺路省 ${metrics.saved_buffer_minutes} 分钟` : ''}`;
+
+function plansPage() {
+  if (!state.planWindow) {
+    const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(9, 0, 0, 0);
+    const end = new Date(start); end.setHours(21);
+    state.planWindow = { start_at: localInput(start), end_at: localInput(end), buffer_minutes: 10, respect_rest_hours: true };
+  }
+  const timeField = (name, label, draft, type = 'datetime-local') => `<div class="field"><label for="${label}">${label}</label><input class="field-input" id="${label}" name="${name}" type="${type}" value="${esc(draft[name] ?? '')}" ${type === 'number' ? 'min="0" max="120"' : 'step="any"'} required ${disabled()}></div>`;
+  return `${heading('生活计划', '结合固定日程、场馆开放时段与同地点顺路连办，生成可核对的生活方案。')}<div class="content-grid"><div>
+    ${planCard(state.plans.proposal, 'proposal')}${planCard(state.plans.confirmed, 'confirmed')}
+    <section class="panel panel-padding planning-section"><h2>安排时间范围</h2><p class="plan-hint">${esc(timezone)} · 最多 7 天。生成方案后需由你确认，才会替换已确认计划。</p><form id="plan-form"><div class="form-grid">${timeField('start_at', '安排开始', state.planWindow)}${timeField('end_at', '安排结束', state.planWindow)}
+    <div class="field"><label for="buffer-slider">缓冲时间滑杆（每 5 分钟）</label><input type="range" id="buffer-slider" min="0" max="120" step="5" value="${esc(state.planWindow.buffer_minutes || 0)}" ${disabled()}></div>
+    ${timeField('buffer_minutes', '缓冲分钟', state.planWindow, 'number')}
+    <label class="field full rest-hours-toggle"><input type="checkbox" name="respect_rest_hours" ${state.planWindow.respect_rest_hours !== false ? 'checked' : ''} ${disabled()}> <span>自动避开夜间作息时段（23:00–08:00）</span></label></div><div class="form-footer"><button class="button" ${disabled()}>生成安排方案</button></div></form></section>
+    <section class="panel panel-padding planning-section"><h2>${state.editEventId ? '修改固定日程' : '添加固定日程'}</h2><p class="plan-hint">课程、会议等不可移动的时间。日程之间不能重叠。</p><form id="event-form"><div class="form-grid"><div class="field full"><label for="event-title">日程名称</label><input id="event-title" class="field-input" name="title" maxlength="200" value="${esc(state.eventDraft.title || '')}" required ${disabled()}></div>${timeField('start_at', '日程开始', state.eventDraft)}${timeField('end_at', '日程结束', state.eventDraft)}</div><div class="form-footer"><button class="button" ${disabled()}>保存固定日程</button>${state.editEventId ? `<button class="text-button" type="button" data-action="cancel-event" ${disabled()}>取消编辑</button>` : ''}</div></form>
+    <ul class="plan-list">${state.events.map(e => `<li><strong>${esc(e.title)}</strong><time>${esc(slot(e))}</time><div class="detail-actions"><button class="text-button" data-action="edit-event" data-id="${e.id}" aria-label="编辑日程：${esc(e.title)}" ${disabled()}>编辑</button><button class="text-button danger-text" data-action="delete-event" data-id="${e.id}" aria-label="删除日程：${esc(e.title)}" ${disabled()}>删除</button></div></li>`).join('') || '<li class="plan-hint">还没有固定日程。</li>'}</ul></section>
+    </div><aside class="right-rail">${trustNote()}</aside></div>`;
+}
+
+function breadcrumb() {
+  const page = { review: 'inbox', detail: 'tasks' }[state.page] || state.page;
+  const label = { calendar: '周日历', plans: '生活计划', inbox: '信息收集箱', profile: '个人中心' }[page] || '我的任务';
+  return `<nav class="breadcrumb" aria-label="当前位置">
+    <button type="button" class="breadcrumb-link" data-action="nav" data-page="today" aria-label="前往生活工作台" ${disabled()}>生活工作台</button>
+    ${icon('arrow', 12)}
+    <button type="button" class="breadcrumb-link" data-action="nav" data-page="${page}" aria-label="前往${label}" ${page === state.page ? 'aria-current="page"' : ''} ${disabled()}>${label}</button>
+  </nav>`;
+}
+
+function render() {
+  const focus = focusTarget();
+  const priorProgress = root.querySelector('.review-progress')?.dataset;
+  const darkTheme = state.connected && state.settings.dark;
+  document.documentElement.dataset.workspaceTheme = darkTheme ? 'dark' : 'light';
+  if (themeColorMeta) themeColorMeta.setAttribute('content', darkTheme ? '#101216' : '#F2F4F6');
+  const home = state.connected && state.page === 'today';
+  const modeText = state.health?.vision_enabled
+    ? 'AI 多模态'
+    : state.health?.llm_configured
+      ? (state.health?.ocr_available ? 'AI + OCR' : 'AI 文本')
+      : state.health?.ocr_available
+        ? 'OCR + 规则'
+        : '规则解析';
+  const topbar = home || !state.connected ? '' : `<header class="topbar">${breadcrumb()}<div class="topbar-actions"><button class="icon-button" data-action="workspace-search" aria-label="搜索工作空间" ${disabled()}>${icon('search')}</button><button class="button topbar-add" data-action="quick-add" aria-label="快速新增" ${disabled()}>${icon('plus')}<span>新增</span></button><span class="mode-label"><span class="dot"></span>${modeText}</span><button type="button" class="text-button" data-action="refresh" aria-label="刷新数据" ${disabled()}>${icon('refresh', 16)}<span>刷新</span></button>${profileEntry()}</div></header>`;
+  const feedback = `${state.error ? `<div class="error-banner" role="alert" tabindex="-1">${icon('alert', 18)}<span>${esc(state.error)}</span>${state.connected && state.retry ? '<button type="button" class="text-button" data-action="retry">重试</button>' : ''}</div>` : ''}${state.notice ? `<div class="notice" role="status">${icon('check', 18)}${esc(state.notice)}</div>` : ''}`;
+  const content = state.connected ? feedback + ({ today: () => todayPage(workspaceContext()), calendar: () => calendarPage(workspaceContext()), tasks: taskPage, inbox: inboxPage, review: reviewPage, detail: detailPage, plans: plansPage, profile: profilePage }[state.page] || taskPage)() : accessPage(feedback);
+  const brand = home || !state.connected ? brandSignature() : '';
+  const workspace = `${brand}<main class="workspace" id="main" tabindex="-1" aria-busy="${state.busy}">${topbar}${state.connected && state.busy ? '<div class="loading-bar" role="progressbar" aria-label="正在处理"></div>' : ''}${content}${state.connected ? workspaceFooter() : ''}</main>`;
+  const shell = root.firstElementChild;
+  if (state.connected && shell?.classList.contains('glass-shell')) {
+    shell.classList.toggle('home-shell', home);
+    const dock = shell.firstElementChild;
+    while (dock.nextSibling) dock.nextSibling.remove();
+    dock.insertAdjacentHTML('afterend', workspace);
+  } else if (state.connected) {
+    root.innerHTML = `<div class="glass-shell${home ? ' home-shell' : ''}">${navigation()}${workspace}</div>`;
+  } else {
+    root.innerHTML = `<div class="access-shell">${workspace}</div>`;
+  }
+  const dock = root.querySelector('.home-dock');
+  if (dock) updateDock(dock, workspaceSection(), state.busy, root.querySelector('#main'));
+  const progress = root.querySelector('.review-progress');
+  if (progress) {
+    const { source, total } = progress.dataset;
+    const ratio = Number(progress.dataset.progress) / total;
+    const fill = progress.querySelector('.review-track span');
+    fill.style.transform = `scaleX(${ratio})`;
+    if (priorProgress?.source === source && priorProgress.progress !== progress.dataset.progress) {
+      playMotion(fill, { transform: [`scaleX(${Number(priorProgress.progress) / total})`, `scaleX(${Math.min(1, ratio + 0.025)})`, `scaleX(${ratio})`] }, { duration: 380 });
+    }
+  }
+  renderEditors();
+  syncHomeMotion();
+  syncAuthMotion();
+  restoreFocus(focus);
+}
+
+function readFields(form) {
+  const targetId = form.elements.update_task_id?.value || '';
+  const previous = form.dataset.candidate !== undefined ? state.candidateDrafts.get(`${state.source.id}:${form.dataset.candidate}`) : null;
+  return { updateTaskId: targetId, updateRevision: targetId === previous?.updateTaskId ? previous.updateRevision : state.tasks.find(t => t.id === targetId)?.revision,
+    updateFields: [...form.querySelectorAll('[name="update_field"]:checked')].map(input => input.value), tagsLocal: form.elements.tags?.value || '', tags: [...new Set((form.elements.tags?.value || '').split(/[,，]/).map(tag => tag.trim()).filter(Boolean))], notes: form.elements.notes?.value || '', title: form.elements.title.value.trim(), location: form.elements.location.value.trim() || null,
+    deadlineLocal: form.elements.deadline.value, originalDeadline: form.elements.deadline.dataset.original,
+    duration_minutes: form.elements.duration_minutes.value === '' ? null : Number(form.elements.duration_minutes.value), priority: form.elements.priority.value };
+}
+function payload(draft, requireTitle = true) {
+  const { deadlineLocal, originalDeadline, updateTaskId, updateRevision, updateFields, tagsLocal, ...rest } = draft;
+  if (requireTitle && !rest.title) throw new Error('请填写任务名称，名称不能只有空格。');
+  if (rest.tags?.length > 5 || rest.tags?.some(tag => tag.length > 20)) throw new Error('标签最多5个，每个不超过20字。');
+  return { ...rest, deadline: deadlineLocal ? originalDeadline && deadlineLocal === localInput(originalDeadline) ? originalDeadline : new Date(deadlineLocal).toISOString() : null };
+}
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const changesFrom = (values, baseline) => Object.fromEntries(Object.entries(values).filter(([key, value]) => !sameValue(value, baseline[key])));
+
+document.addEventListener('input', event => {
+  if (state.retry) { state.retry = null; document.querySelector('[data-action="retry"]')?.remove(); }
+  if (event.target.id === 'source-text') {
+    state.draft = event.target.value;
+    sessionStorage.setItem('lifepilot.draft', state.draft);
+    document.querySelector('#draft-counter').textContent = `${state.draft.length} / 10000`;
+  }
+  if (event.target.id === 'task-search') {
+    state.search = event.target.value;
+    document.querySelector('#task-results').innerHTML = tasksList();
+  }
+  if (event.target.id === 'tag-filter') {
+    state.tagFilter = event.target.value;
+    const results = document.querySelector('#task-results');
+    results.innerHTML = tasksList();
+    playMotion(results, { opacity: [0.65, 1], transform: ['translateY(4px)', 'none'] });
+  }
+  if (event.target.matches('.workspace-preferences input[role="switch"]')) {
+    const { name, checked } = event.target;
+    state.settings[name] = checked;
+    saveWorkspaceSettings(state.settings);
+    render();
+    const current = root.querySelector(`.workspace-preferences input[name="${name}"]`);
+    current?.focus({ preventScroll: true });
+    const travel = 'translateX(var(--switch-travel))';
+    playMotion(current, { transform: checked ? ['none', travel] : [travel, 'none'], scale: ['1.08 .93', '1'] }, { duration: 230, pseudoElement: '::before' });
+    return;
+  }
+  const form = event.target.closest('form');
+  if (form?.dataset.candidate !== undefined) {
+    const draft = readFields(form);
+    state.candidateDrafts.set(`${state.source.id}:${form.dataset.candidate}`, draft);
+    if (event.target.name === 'update_task_id' || event.target.name === 'update_field') {
+      const selector = `[data-candidate="${form.dataset.candidate}"] [name="${event.target.name}"]${event.target.name === 'update_field' ? `[value="${event.target.value}"]` : ''}`;
+      render();
+      document.querySelector(selector)?.focus({ preventScroll: true });
+    }
+    else {
+      const questionPanel = form.querySelector('[data-questions]');
+      if (questionPanel) questionPanel.innerHTML = keyQuestions(state.source.candidates[Number(form.dataset.candidate)], draft);
+      const preview = form.querySelector('[data-update-preview]');
+      if (preview) preview.innerHTML = updatePreview(draft);
+    }
+  }
+  if (form?.id === 'task-form') state.taskDraft = readFields(form);
+  if (form?.id === 'profile-form') state.profileDraft = Object.fromEntries(new FormData(form));
+  if (form?.elements.confirm_password) form.elements.confirm_password.setCustomValidity('');
+  if (form?.id === 'quick-form') state.quickDraft = readFields(form);
+  if (form?.id === 'event-modal-form') state.modalEvent.draft[event.target.name] = event.target.value;
+  if (form?.id === 'plan-form') {
+    if (event.target.id === 'buffer-slider') {
+      form.elements.buffer_minutes.value = event.target.value;
+      state.planWindow.buffer_minutes = event.target.value;
+      playMotion(form.elements.buffer_minutes, { transform: ['scale(1.025)', 'none'] }, { duration: 150 });
+    } else if (event.target.name === 'respect_rest_hours') {
+      state.planWindow.respect_rest_hours = event.target.checked;
+    } else {
+      state.planWindow[event.target.name] = event.target.value;
+      if (event.target.name === 'buffer_minutes') form.querySelector('#buffer-slider').value = event.target.value || 0;
+    }
+  }
+  if (form?.id === 'event-form') state.eventDraft[event.target.name] = event.target.value;
+});
+
+document.addEventListener('submit', event => {
+  const form = event.target;
+  if (!['connection-form', 'profile-form', 'password-form', 'source-form', 'task-form', 'plan-form', 'event-form', 'quick-form', 'event-modal-form'].includes(form.id) && form.dataset.candidate === undefined) return;
+  event.preventDefault();
+  if (state.busy) return;
+  const confirmation = form.elements.confirm_password;
+  if (confirmation && confirmation.value !== (form.elements.new_password || form.elements.password).value) {
+    confirmation.setCustomValidity('两次输入的密码不一致。');
+    confirmation.reportValidity();
+    return;
+  }
+  if (form.id === 'connection-form') {
+    const { confirm_password, ...values } = Object.fromEntries(new FormData(form));
+    state.authUsername = values.username.trim();
+    const path = state.settingUp ? '/account/setup' : '/account/login';
+    run(async () => {
+      let account;
+      try { account = await api(path, 'POST', values); }
+      catch (error) {
+        if (error.status !== 409) throw error;
+        const session = await api('/account/session');
+        state.initialized = session.initialized;
+        if (session.initialized) state.settingUp = false;
+        if (session.profile) return connectWorkspace(session.profile);
+        throw error;
+      }
+      state.initialized = true;
+      state.settingUp = false;
+      await connectWorkspace(account);
+    }, false, { accessHandoff: true });
+  } else if (form.id === 'profile-form') {
+    state.profileDraft = Object.fromEntries(new FormData(form));
+    run(async () => {
+      state.profile = await api('/account/profile', 'PATCH', state.profileDraft);
+      state.profileDraft = null;
+      setNotice('个人资料已保存。');
+    });
+  } else if (form.id === 'password-form') {
+    const { confirm_password, ...values } = Object.fromEntries(new FormData(form));
+    run(async () => {
+      await api('/account/password', 'POST', values);
+      setNotice('密码已修改，其他会话已退出登录。');
+    }, false);
+  } else if (form.id === 'quick-form') {
+    const draft = readFields(form), key = state.quickKey;
+    run(async () => {
+      const task = await api('/tasks', 'POST', { ...payload(draft), timezone }, key);
+      updateTask(task);
+      state.quickDraft = null; state.quickKey = null; quickDialog.close();
+      state.sources = await api('/sources');
+      setNotice('任务已添加，给生活的一件小事留好了位置。');
+    });
+  } else if (form.id === 'event-modal-form') {
+    const item = state.modalEvent;
+    run(async () => {
+      const body = { title: item.draft.title.trim(), start_at: new Date(item.draft.start_at).toISOString(), end_at: new Date(item.draft.end_at).toISOString() };
+      if (!body.title) throw new Error('请填写日程名称。');
+      if (item.id) for (const key of ['start_at', 'end_at']) if (item.draft[key] === localInput(item.baseline[key])) body[key] = item.baseline[key];
+      await api(`/calendar/events${item.id ? `/${item.id}` : ''}`, item.id ? 'PATCH' : 'POST', item.id ? changesFrom(body, item.baseline) : body, item.id ? undefined : item.key);
+      eventDialog.close(); state.modalEvent = null;
+      await loadPlans(); setNotice('日程已保存。');
+    });
+  } else if (form.id === 'plan-form' || form.id === 'event-form') {
+    const isPlan = form.id === 'plan-form';
+    const draft = { ...(isPlan ? state.planWindow : state.eventDraft) };
+    const editId = state.editEventId;
+    const baseline = state.eventBaseline;
+    run(async () => {
+      const body = { ...draft, start_at: new Date(draft.start_at).toISOString(), end_at: new Date(draft.end_at).toISOString() };
+      if (isPlan) {
+        body.buffer_minutes = Number(body.buffer_minutes);
+        body.respect_rest_hours = draft.respect_rest_hours !== false;
+        body.timezone = timezone;
+      }
+      else { body.title = body.title.trim(); if (!body.title) throw new Error('请填写日程名称。'); }
+      if (!isPlan && editId) for (const key of ['start_at', 'end_at']) {
+        if (draft[key] === localInput(baseline[key])) body[key] = baseline[key];
+      }
+      await api(isPlan ? '/plans/generate' : `/calendar/events${editId ? `/${editId}` : ''}`, editId && !isPlan ? 'PATCH' : 'POST', !isPlan && editId ? changesFrom(body, baseline) : body);
+      if (!isPlan) { state.eventDraft = {}; state.editEventId = null; }
+      await loadPlans();
+      setNotice(isPlan ? '方案已生成，请核对后确认。' : '日程已保存。');
+    });
+  } else if (form.id === 'source-form') {
+    run(async () => {
+      const text = state.draft.trim();
+      const img = state.draftImage;
+      if (!text && !img) throw new Error('请先输入一段生活信息，或上传一张通知截图。');
+      const sig = `${text}|${img ? `${img.mime}:${img.data.length}:${img.data.slice(0, 32)}` : ''}`;
+      if (!state.pendingSource || state.pendingSource.sig !== sig) {
+        state.pendingSource = { id: crypto.randomUUID(), sig, saved: false };
+      }
+      if (!state.pendingSource.saved) {
+        const body = { text, timezone, ...(img ? { image_data: img.data, image_mime: img.mime } : {}) };
+        const source = await api('/sources', 'POST', body, state.pendingSource.id);
+        state.pendingSource = { ...source, sig, saved: true };
+        if (!state.sources.some(item => item.id === source.id)) state.sources.unshift(source);
+      }
+      await openSource(state.pendingSource.id);
+      state.pendingSource = null;
+      state.draft = '';
+      state.draftImage = null;
+      sessionStorage.removeItem('lifepilot.draft');
+    });
+  } else if (form.id === 'task-form') {
+    const draft = readFields(form);
+    const baseline = state.taskBaseline;
+    run(async () => {
+      const task = await api(`/tasks/${state.taskId}`, 'PATCH', changesFrom(payload(draft), baseline));
+      updateTask(task);
+      state.taskBaseline = task;
+      state.taskDraft = null;
+      setNotice('任务修改已保存。');
+    });
+  } else {
+    const index = Number(form.dataset.candidate);
+    const source = state.source;
+    const draft = readFields(form);
+    run(async () => {
+      const updating = Boolean(draft.updateTaskId);
+      if (updating && !state.tasks.some(t => t.id === draft.updateTaskId)) throw new Error('目标任务已不存在，请明确重新选择处理方式。');
+      const values = payload(draft, !updating || draft.updateFields.includes('title'));
+      if (updating && !draft.updateFields.length) throw new Error('请至少勾选一个更新字段，并核对前后差异。');
+      const body = updating ? { task_id: draft.updateTaskId, expected_revision: draft.updateRevision, fields: Object.fromEntries(draft.updateFields.map(key => [key, values[key]])) } : values;
+      const task = await api(`/sources/${source.id}/candidates/${index}/${updating ? 'update-task' : 'confirm'}`, 'POST', body);
+      updateTask(task);
+      source.confirmed_indices = [...new Set([...source.confirmed_indices, index])];
+      source.candidates[index] = { ...source.candidates[index], ...task, evidence: source.candidates[index].evidence };
+      state.candidateDrafts.delete(`${source.id}:${index}`);
+      setNotice(updating ? '任务已更新，原始证据与这条变更消息均保留。请到生活计划核对安排影响。' : '任务已保存。你可以继续确认其他候选，或前往我的任务。');
+    });
+  }
+});
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || button.disabled || state.busy) return;
+  const { action, id } = button.dataset;
+  if (action === 'nav') {
+    const { page, filter, day } = button.dataset;
+    if (button.classList.contains('breadcrumb-link') && page === state.page) {
+      window.scrollTo({ top: 0 });
+      document.querySelector('#main')?.focus({ preventScroll: true });
+      return;
+    }
+    guardNavigation(() => {
+      const targetParams = new URLSearchParams();
+      if (page && page !== 'today') targetParams.set('page', page);
+      if (page === 'tasks' && filter && filter !== 'all') targetParams.set('filter', filter);
+      if (page === 'calendar') targetParams.set('week', day ? weekStartFor(day) : state.weekStart);
+      const targetUrl = targetParams.toString() ? `/?${targetParams}` : '/';
+      if (`${location.pathname}${location.search}` !== targetUrl) history.pushState({ page }, '', targetUrl);
+
+      if (page === 'plans') run(async () => { await loadPlans(); show('plans', null, 'replace'); });
+      else if (['today', 'calendar', 'tasks'].includes(page)) run(async () => {
+        await load();
+        if (page === 'tasks') { state.search = ''; state.filter = filter || 'all'; state.tagFilter = ''; }
+        if (page === 'today') state.todayDay = dayKey(new Date());
+        if (page === 'calendar' && day) state.weekStart = weekStartFor(day);
+        show(page, null, 'replace');
+      }).then(() => {
+        if (page !== 'calendar' || !day || state.error) return;
+        const column = document.querySelector(`[data-calendar-day="${CSS.escape(day)}"]`);
+        const scroll = column?.closest('.calendar-scroll');
+        if (scroll) scroll.scrollLeft += column.getBoundingClientRect().left - scroll.getBoundingClientRect().left;
+      });
+      else show(page, null, 'replace');
+    });
+  }
+  else if (action === 'quick-add') openQuick();
+  else if (action === 'timeline-date') openTimelineDate(state.todayDay);
+  else if (action === 'switch-theme') revealTheme(button, () => {
+    state.settings.dark = !state.settings.dark;
+    saveWorkspaceSettings(state.settings);
+    render();
+  });
+  else if (action === 'toggle-fields') {
+    const form = button.closest('form');
+    const boxes = [...form.querySelectorAll('[name="update_field"]')];
+    const checked = boxes.some(box => !box.checked);
+    const changed = new Set(boxes.filter(box => box.checked !== checked).map(box => box.value));
+    boxes.forEach(box => { box.checked = checked; });
+    const index = form.dataset.candidate;
+    state.candidateDrafts.set(`${state.source.id}:${index}`, readFields(form));
+    render();
+    root.querySelectorAll(`[data-candidate="${index}"] [name="update_field"]`).forEach((box, order) => {
+      if (changed.has(box.value)) playMotion(box, { transform: ['scale(.55)', 'scale(1.13)', 'scale(1)'] }, { delay: order * 28, fill: 'backwards' });
+    });
+  }
+  else if (action === 'switch-setup') {
+    state.authUsername = document.querySelector('#account-username').value;
+    state.settingUp = !state.settingUp;
+    state.error = '';
+    render();
+    document.querySelector(state.settingUp ? '#setup-key' : '#account-username').focus();
+  }
+  else if (action === 'close-quick') quickDialog.close();
+  else if (action === 'close-event-modal') eventDialog.close();
+  else if (action === 'add-event') openEvent(null, button.dataset.day);
+  else if (action === 'open-event') openEvent(id);
+  else if (action === 'task-view') {
+    if (state.taskView === button.dataset.view) return;
+    const from = getComputedStyle(button.closest('.view-switch'), '::before').transform;
+    state.taskView = button.dataset.view;
+    render();
+    const to = state.taskView === 'board' ? 'translateX(100%)' : 'none';
+    playMotion(root.querySelector('.view-switch'), { transform: [from, to] }, { duration: 260, pseudoElement: '::before' });
+    playMotion(root.querySelector('#task-results'), { opacity: [.72, 1] }, { duration: 180 });
+  }
+  else if (action === 'workspace-search') guardNavigation(() => openTaskSearch());
+  else if (action === 'calendar-week') { state.weekStart = shiftDay(state.weekStart, Number(button.dataset.offset)); syncUrl('replace'); render(); }
+  else if (action === 'calendar-now') { state.weekStart = weekStartFor(); syncUrl('replace'); render(); }
+  else if (action === 'plan-day') guardNavigation(() => {
+    const day = state.todayDay, start = day === dayKey(new Date()) ? new Date(Date.now() + 60000) : new Date(`${day}T09:00`);
+    let end = new Date(`${day}T21:00`);
+    if (end <= start) end = new Date(start.getTime() + 2 * 60 * 60000);
+    state.planWindow = { start_at: localInput(start), end_at: localInput(end), buffer_minutes: 10, respect_rest_hours: true };
+    show('plans'); document.querySelector('#plan-form').scrollIntoView({ block: 'center' });
+  });
+  else if (action === 'export-calendar') run(async () => {
+    const params = new URLSearchParams({ start_at: new Date(`${state.weekStart}T00:00`).toISOString(), end_at: new Date(`${shiftDay(state.weekStart, 7)}T00:00`).toISOString() });
+    const blob = await api(`/calendar/export?${params}`, 'GET', undefined, undefined, true);
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `拾序-${state.weekStart}.ics`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice('本周日历已导出。');
+  });
+  else if (action === 'review-latest-task') {
+    const form = button.closest('form');
+    const key = `${state.source.id}:${form.dataset.candidate}`;
+    const latest = state.tasks.find(t => t.id === id);
+    if (!latest) return;
+    state.candidateDrafts.set(key, { ...state.candidateDrafts.get(key), updateRevision: latest.revision });
+    state.error = ''; state.retry = null;
+    setNotice('已使用最新任务作为核对依据。保留了你的输入，请核对差异后再提交。', { persistent: true });
+    render();
+  }
+  else if (action === 'choose-plan') { state.planChoices.set(id, button.dataset.option); render(); }
+  else if (['confirm-plan', 'reject-plan', 'replan'].includes(action)) run(async () => {
+    await api(`/plans/${id}/${{ 'confirm-plan': 'confirm', 'reject-plan': 'reject', replan: 'replan' }[action]}`, 'POST', action === 'confirm-plan' ? { option: state.planChoices.get(id) || state.plans.proposal?.selected_option || 'stable' } : undefined);
+    await loadPlans();
+    setNotice({ 'confirm-plan': '计划已确认。', 'reject-plan': '方案已取消，保留原计划。', replan: '调整方案已生成，请查看前后变化。' }[action]);
+  });
+  else if (action === 'edit-event') {
+    const item = state.events.find(e => e.id === id);
+    state.editEventId = id;
+    state.eventBaseline = item;
+    state.eventDraft = { title: item.title, start_at: localInput(item.start_at), end_at: localInput(item.end_at) };
+    render(); document.querySelector('#event-title').focus();
+  }
+  else if (action === 'cancel-event') { state.eventDraft = {}; state.editEventId = null; render(); }
+  else if (action === 'new') guardNavigation(() => beginInput());
+  else if (action === 'task') guardNavigation(() => run(() => openTask(id)));
+  else if (action === 'source') guardNavigation(() => run(() => openSource(id)));
+  else if (action === 'filter') {
+    if (state.filter === button.dataset.filter) return;
+    state.filter = button.dataset.filter;
+    syncUrl('replace');
+    render();
+    playMotion(root.querySelector('.filter[aria-pressed="true"]'), { scale: ['.96', '1'] });
+    playMotion(root.querySelector('#task-results'), { opacity: [0.62, 1], transform: ['translateY(4px)', 'none'] });
+  }
+  else if (action === 'pick-image') {
+    document.querySelector('#source-image-input')?.click();
+  }
+  else if (action === 'clear-image') {
+    state.draftImage = null;
+    render();
+  }
+  else if (action === 'example') { state.draft = '明天下午五点前去图书馆还书，周五之前取快递。'; sessionStorage.setItem('lifepilot.draft', state.draft); render(); document.querySelector('#source-text').focus(); }
+  else if (action === 'retry' && state.retry) { const retry = state.retry; run(retry); }
+  else if (action === 'refresh') run(async () => {
+    const draftChanges = state.page === 'detail' && state.taskDraft ? changesFrom(payload(state.taskDraft), state.taskBaseline) : null;
+    const baseline = state.taskBaseline;
+    await load();
+    if (state.page === 'detail') state.taskUpdates = await api(`/tasks/${state.taskId}/updates`);
+    let conflicts = [];
+    if (state.page === 'detail') {
+      const latest = state.tasks.find(task => task.id === state.taskId);
+      if (latest && draftChanges) {
+        conflicts = Object.keys(draftChanges).filter(key => !sameValue(latest[key], baseline[key]) && !sameValue(latest[key], draftChanges[key]));
+        const merged = { ...latest, ...draftChanges };
+        state.taskDraft = { title: merged.title, location: merged.location, duration_minutes: merged.duration_minutes, priority: merged.priority,
+          deadlineLocal: localInput(merged.deadline), originalDeadline: merged.deadline, notes: merged.notes || '', tags: merged.tags || [] };
+      }
+      state.taskBaseline = latest;
+    }
+    if (state.page === 'review' && state.source) {
+      if (state.sources.some(s => s.id === state.source.id)) state.source = await api(`/sources/${state.source.id}/extract`, 'POST');
+      else state.page = 'inbox';
+    }
+    if (conflicts.length) setNotice('其他端也修改了你正在编辑的字段。已保留你的输入，请核对后再保存。', { persistent: true });
+    else setNotice('工作空间已更新。');
+  });
+  else if (action === 'toggle' || action === 'postpone') {
+    const task = state.tasks.find(task => task.id === id);
+    run(async () => {
+      updateTask(await api(`/tasks/${id}`, 'PATCH', { status: action === 'postpone' ? 'postponed' : task.status === 'done' ? 'todo' : 'done' }));
+      setNotice('任务状态已更新。');
+    });
+  } else if (action === 'disconnect') {
+    guardNavigation(() => run(async () => {
+      await api('/account/logout', 'POST');
+      clearWorkspace(true);
+      accountEvents?.postMessage('logout');
+    }, false, { accessHandoff: true }));
+  } else if (['delete-task', 'delete-source', 'delete-event'].includes(action)) {
+    state.deletion = { type: action.split('-')[1], id };
+    document.querySelector('#delete-title').textContent = { 'delete-task': '删除这项任务？', 'delete-source': '删除这条来源？', 'delete-event': '删除固定日程？' }[action];
+    document.querySelector('#delete-description').textContent = { 'delete-task': '任务会被删除，原始信息仍保留在收集箱中。', 'delete-source': '原始信息、候选及由此创建的任务都会删除。若这条来源用于更新其他任务，对应变更记录也会删除，其他任务保留当前字段，不自动回退。此操作无法撤销。', 'delete-event': '这段时间将重新可用。已确认的计划保留，需局部调整后重新确认。' }[action];
+    dialog.returnValue = '';
+    dialog.showModal();
+  }
+});
+
+async function attachImageFile(file) {
+  if (!file) return;
+  const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowed.includes(file.type)) {
+    state.error = '仅支持 JPG、PNG 或 WebP 格式的截图。';
+    render();
+    return;
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('读取截图失败'));
+    reader.readAsDataURL(file);
+  });
+  let finalDataUrl = dataUrl;
+  let finalMime = file.type;
+  if (file.size > 1200 * 1024) {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('解析图片失败'));
+      el.src = dataUrl;
+    });
+    const maxEdge = 1600;
+    const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    finalMime = 'image/jpeg';
+    finalDataUrl = canvas.toDataURL(finalMime, 0.85);
+  }
+  const base64 = String(finalDataUrl).split(',')[1] || '';
+  if (!base64 || base64.length * 0.75 > 5 * 1024 * 1024) {
+    state.error = '截图压缩后仍超过 5MB，请裁剪后重试。';
+    render();
+    return;
+  }
+  state.error = '';
+  state.draftImage = { data: base64, mime: finalMime, name: file.name || '剪贴板截图.png', previewUrl: finalDataUrl };
+  render();
+}
+
+document.addEventListener('change', event => {
+  if (event.target.id === 'source-image-input' && event.target.files?.[0]) {
+    attachImageFile(event.target.files[0]).catch(err => { state.error = err.message; render(); });
+    event.target.value = '';
+  }
+});
+
+document.addEventListener('paste', event => {
+  if (!state.connected || state.busy || state.page !== 'inbox') return;
+  const item = [...(event.clipboardData?.items || [])].find(entry => entry.kind === 'file' && entry.type.startsWith('image/'));
+  if (!item) return;
+  event.preventDefault();
+  attachImageFile(item.getAsFile()).catch(err => { state.error = err.message; render(); });
+});
+
+document.addEventListener('keydown', event => {
+  if (!state.connected || state.busy || quickDialog.open || eventDialog.open || timelineDateDialog.open || dialog.open || unsavedDialog.open) return;
+  const typing = event.target.matches('input, textarea, select, [contenteditable="true"]');
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    guardNavigation(() => openTaskSearch());
+  } else if (!typing && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'n') { event.preventDefault(); openQuick(); }
+});
+
+unsavedDialog.addEventListener('close', () => {
+  const proceed = state.pendingNavigation;
+  state.pendingNavigation = null;
+  if (unsavedDialog.returnValue !== 'discard' || !proceed) return;
+  state.taskDraft = null;
+  state.profileDraft = null;
+  proceed();
+});
+
+window.addEventListener('beforeunload', event => {
+  if (!state.connected || !hasUnsavedChanges()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+window.addEventListener('popstate', () => {
+  if (!state.connected || state.busy) return;
+  if (hasUnsavedChanges()) {
+    const targetSearch = location.search;
+    history.pushState({ page: state.page }, '', buildRouteUrl());
+    guardNavigation(() => {
+      history.replaceState(null, '', targetSearch ? `/${targetSearch}` : '/');
+      run(() => restoreRouteFromLocation('none'), false);
+    });
+    return;
+  }
+  run(() => restoreRouteFromLocation('none'), false);
+});
+
+for (const editor of [quickDialog, eventDialog]) {
+  editor.addEventListener('cancel', event => { if (state.busy) event.preventDefault(); });
+  editor.addEventListener('close', () => {
+    editor.replaceChildren();
+    if (!state.busy) restoreFocus(editorOpeners.get(editor), true);
+  });
+}
+
+dialog.addEventListener('close', () => {
+  const target = state.deletion;
+  state.deletion = null;
+  if (dialog.returnValue !== 'delete' || !target) return;
+  run(async () => {
+    await api(`/${target.type === 'event' ? 'calendar/events' : target.type === 'task' ? 'tasks' : 'sources'}/${target.id}`, 'DELETE');
+    const id = CSS.escape(target.id);
+    const card = target.type === 'source' ? root.querySelector(`[data-source-row="${id}"]`)
+      : root.querySelector(`[data-action="delete-${target.type}"][data-id="${id}"]`)?.closest('.panel, .plan-list > li');
+    const exit = playMotion(card, [
+      { transform: 'none', opacity: 1 },
+      { offset: 0.3, transform: 'translateX(-4px) rotate(-.5deg)', opacity: 1 },
+      { transform: 'translateY(-5px) rotate(.8deg) scale(.96)', opacity: 0 }
+    ], { fill: 'forwards' });
+    if (exit) {
+      await exit.finished.catch(() => {});
+      if (target.type === 'source') {
+        const height = `${card.getBoundingClientRect().height}px`;
+        const collapse = playMotion(card, [{ height, overflow: 'hidden' }, { height: '0px', paddingBlock: '0px', borderBlockWidth: '0px', overflow: 'hidden' }], { duration: 120, fill: 'forwards' });
+        if (collapse) await collapse.finished.catch(() => {});
+      }
+    }
+    if (target.type === 'event') {
+      state.events = state.events.filter(e => e.id !== target.id);
+      if (state.editEventId === target.id) { state.editEventId = null; state.eventDraft = {}; }
+    } else if (target.type === 'task') {
+      state.tasks = state.tasks.filter(task => task.id !== target.id);
+      state.taskId = null;
+      state.page = 'tasks';
+      syncUrl('replace');
+    } else {
+      state.sources = state.sources.filter(source => source.id !== target.id);
+      state.tasks = state.tasks.filter(task => task.source_id !== target.id);
+      if (state.source?.id === target.id) state.source = null;
+      if (state.pendingSource?.id === target.id) state.pendingSource = null;
+      for (const key of state.candidateDrafts.keys()) if (key.startsWith(`${target.id}:`)) state.candidateDrafts.delete(key);
+      state.page = 'inbox';
+      syncUrl('replace');
+    }
+    await loadPlans();
+    setNotice('已删除。');
+  });
+});
+
+render();
+sessionStorage.removeItem('lifepilot.token');
+run(async () => {
+  const session = await api('/account/session');
+  state.initialized = session.initialized;
+  if (session.profile) await connectWorkspace(session.profile);
+}, false);
