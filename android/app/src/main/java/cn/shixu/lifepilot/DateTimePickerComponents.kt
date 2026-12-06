@@ -99,6 +99,21 @@ fun DateTimePickerField(
                 }
             }
 
+            if (enabled) {
+                val baseDate = parsedZdt?.toLocalDate() ?: LocalDate.now(zone)
+                val baseHour = parsedZdt?.hour ?: 17
+                val baseMin = parsedZdt?.minute ?: 0
+                // #1-241 Time Ruler Picker: inertial horizontal 15-min dial
+                SakugaTimeRulerPicker(
+                    hour = baseHour,
+                    minute = baseMin,
+                    onTimeChange = { h, m ->
+                        onValueChange(WorkspaceLogic.buildIsoFromLocal(baseDate, h, m, zone))
+                    },
+                    enabled = enabled
+                )
+            }
+
             if (showQuickPresets && enabled) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

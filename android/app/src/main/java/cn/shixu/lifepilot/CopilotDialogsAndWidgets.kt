@@ -269,61 +269,8 @@ fun FocusDynamicIslandPill(
     vm: PilotViewModel,
     modifier: Modifier = Modifier
 ) {
-    val focus = vm.activeFocus
-    val glass = LocalGlassPalette.current
-    val infinite = rememberInfiniteTransition(label = "focusPulse")
-    val dotAlpha by infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "focusDot"
-    )
-
-    AnimatedVisibility(
-        visible = focus != null && !focus.expanded,
-        enter = fadeIn() + scaleIn(initialScale = 0.9f),
-        exit = fadeOut() + scaleOut(targetScale = 0.9f),
-        modifier = modifier
-    ) {
-        if (focus != null) {
-            val mins = focus.remainingSeconds / 60
-            val secs = focus.remainingSeconds % 60
-            Row(
-                modifier = Modifier
-                    .iosLiquidGlassSurface(
-                        cornerRadius = 999.dp,
-                        fillColor = if (glass.isDark) Color(0xD8132233) else Color(0xDC101824),
-                        elevation = 12.dp
-                    )
-                    .clickable { vm.openFocusOverlay() }
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .graphicsLayer { alpha = if (focus.paused) 0.4f else dotAlpha }
-                        .clip(CircleShape)
-                        .background(if (focus.paused) Color(0xFFF6C27D) else Color(0xFF7AD9A8))
-                )
-                Text(
-                    text = focus.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFFF6F9FC),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 180.dp)
-                )
-                Text(
-                    text = String.format("%02d:%02d", mins, secs),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFA8CFF8)
-                )
-            }
-        }
-    }
+    // #1-238 Dynamic Island: cel-shaded indigo capsule morphing in-place with quick focus controls!
+    SakugaDynamicIsland(vm = vm, modifier = modifier)
 }
 
 @Composable

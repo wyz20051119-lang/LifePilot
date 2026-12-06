@@ -301,6 +301,18 @@ fun AuthScreen(vm: PilotViewModel) {
                             GlassBadge("原文证据锚定", tone = "neutral")
                             GlassBadge("时空顺路排程", tone = "success")
                         }
+                        Spacer(Modifier.height(6.dp))
+                        // #1-088 Seamless Youth Marquee
+                        SakugaYouthMarquee(
+                            items = listOf(
+                                "LIFE PILOT · 拾序",
+                                "元气赛璐璐交互",
+                                "随口语音记待办",
+                                "拍课表秒导入",
+                                "突发一键双策略重排"
+                            ),
+                            modifier = Modifier.widthIn(max = 460.dp)
+                        )
                     }
                     authFormCard(Modifier.widthIn(min = 380.dp, max = 452.dp).padding(top = 36.dp))
                 }
@@ -420,15 +432,14 @@ fun ProfileScreen(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("主题外观", style = MaterialTheme.typography.bodyLarge, color = glass.carbonInk)
-                        Text("切换冷感纸白与静谧夜色液态玻璃", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                        Text("深色漫画夜幕模式", style = MaterialTheme.typography.bodyLarge, color = glass.carbonInk)
+                        Text("体验 #1-267 涂抹水花开关一键切换昼夜画纸", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                     }
-                    GlassSecondaryButton(
-                        onClick = { vm.updateWorkspacePreferences { it.copy(darkTheme = !it.darkTheme) } },
+                    SakugaSmearToggle(
+                        checked = vm.preferences.darkTheme,
+                        onCheckedChange = { dark -> vm.updateWorkspacePreferences { it.copy(darkTheme = dark) } },
                         enabled = !vm.busy
-                    ) {
-                        Text(if (vm.preferences.darkTheme) "切换为浅色" else "切换为深色")
-                    }
+                    )
                 }
                 HorizontalDivider(color = glass.hairline)
                 Row(
@@ -437,7 +448,7 @@ fun ProfileScreen(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("在周日历显示安排的任务", modifier = Modifier.weight(1f), color = glass.carbonInk)
-                    Switch(
+                    SakugaSmearToggle(
                         checked = vm.preferences.showTasks,
                         onCheckedChange = { checked -> vm.updateWorkspacePreferences { it.copy(showTasks = checked) } }
                     )
@@ -453,7 +464,7 @@ fun ProfileScreen(vm: PilotViewModel) {
                         modifier = Modifier.weight(1f),
                         color = if (vm.preferences.showTasks) glass.carbonInk else glass.mutedInk
                     )
-                    Switch(
+                    SakugaSmearToggle(
                         checked = vm.preferences.showCompleted,
                         enabled = vm.preferences.showTasks,
                         onCheckedChange = { checked -> vm.updateWorkspacePreferences { it.copy(showCompleted = checked) } }

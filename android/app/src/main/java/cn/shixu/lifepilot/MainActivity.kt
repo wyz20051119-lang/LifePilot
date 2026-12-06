@@ -158,15 +158,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: PilotViewModel = viewModel()
             LifePilotTheme(darkTheme = vm.connected && vm.preferences.darkTheme) {
-                PilotApp(
-                    vm = vm,
-                    sharedText = sharedText,
-                    sharedImage = sharedImage,
-                    shortcutTab = shortcutTab,
-                    consumeShare = { sharedText = null },
-                    consumeSharedImage = { sharedImage = null },
-                    consumeShortcutTab = { shortcutTab = null }
-                )
+                SakugaVfxStage {
+                    PilotApp(
+                        vm = vm,
+                        sharedText = sharedText,
+                        sharedImage = sharedImage,
+                        shortcutTab = shortcutTab,
+                        consumeShare = { sharedText = null },
+                        consumeSharedImage = { sharedImage = null },
+                        consumeShortcutTab = { shortcutTab = null }
+                    )
+                }
             }
         }
     }
@@ -236,8 +238,9 @@ fun PilotApp(
             GlassCard(strong = true, cornerRadius = 24.dp, contentPadding = PaddingValues(28.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     BrandWordmark()
-                    WaveLoadingDots(color = glass.fogBlue)
-                    Text("正在连接工作空间…", style = MaterialTheme.typography.bodyMedium, color = glass.mutedInk)
+                    // #1-171 Thinking Orb: Working
+                    SakugaThinkingOrb(mode = SakugaOrbMode.WORKING, size = 86.dp)
+                    Text("正在唤醒拾序 AI 工作空间…", style = MaterialTheme.typography.bodyMedium, color = glass.mutedInk)
                 }
             }
         }
@@ -320,11 +323,20 @@ fun PilotApp(
                 WorkspaceTopBar(vm = vm, isWide = isWide, onVoiceClick = openVoiceStudioFromSidebar)
 
                 if (vm.busy) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).clip(RoundedCornerShape(999.dp)),
-                        color = glass.fogBlue,
-                        trackColor = glass.tintWash
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SakugaThinkingOrb(mode = SakugaOrbMode.WORKING, size = 34.dp)
+                        LinearProgressIndicator(
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)),
+                            color = SakugaColors.Accent,
+                            trackColor = glass.tintWash
+                        )
+                    }
                 }
 
                 vm.error?.let { err ->
@@ -353,21 +365,7 @@ fun PilotApp(
                     }
                 }
 
-                vm.notice?.let { msg ->
-                    Surface(
-                        color = glass.cardFillStrong,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, glass.hairline),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            msg,
-                            color = glass.carbonInk,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
+                // Notice is now rendered as #1-271 SakugaDashToast floating at top-center!
 
                 // iOS 26 fluid lens emergence transition between workspace sections
                 AnimatedContent(
@@ -463,6 +461,17 @@ fun PilotApp(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 12.dp)
+        )
+
+        // #1-271 Sakuga Dash Toast floating notification
+        SakugaDashToast(
+            message = vm.notice,
+            isError = false,
+            onDismiss = { vm.clearNotice() },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp)
         )
     }
 
@@ -724,41 +733,57 @@ fun Inbox(vm: PilotViewModel) {
     }
 
     val workflowGuideCard: @Composable () -> Unit = {
-        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(24.dp)) {
-            Text("从碎片，到事务", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-            Text("一条信息，经过你的确认才落定。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
-            val steps = listOf(
-                "1" to ("收下生活信息" to "粘贴聊天、通知文字或上传截图"),
-                "2" to ("整理候选任务" to "AI + 本地 OCR 提取事项，保留原始证据"),
-                "3" to ("由你修改确认" to "核对时间地点与关键追问，决定要不要做"),
-                "4" to ("进入生活任务" to "随时查看、排入日程或关联更新")
-            )
-            steps.forEach { (num, pair) ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (num == "1") glass.fogBlue else glass.tintWash,
-                        border = BorderStroke(1.dp, glass.hairline),
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                num,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (num == "1") Color(0xFFF7F9FB) else glass.carbonInk,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(pair.first, style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
-                        Text(pair.second, style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
-                    }
+        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(22.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("从碎片，到事务", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
+                    Text("轻触任意步骤卡，扇形滑出快捷操作。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                 }
+                SakugaThinkingOrb(mode = SakugaOrbMode.SEARCHING, size = 44.dp)
             }
+            // #1-249 Action Node Cards with fanned-out colorful circular buttons!
+            SakugaActionNodeCard(
+                nodeIndex = "01",
+                title = "收下生活信息",
+                description = "粘贴聊天、通知文字、语音随口说或上传截图",
+                accentColor = Color(0xFFFFE77A),
+                actions = listOf(
+                    SakugaNodeAction("示例", Color(0xFFFFB8DB)) { vm.fillExampleInput() },
+                    SakugaNodeAction("语音", Color(0xFF9EDBFF)) { vm.openVoiceStudio("inbox") }
+                )
+            )
+            SakugaActionNodeCard(
+                nodeIndex = "02",
+                title = "整理候选任务",
+                description = "AI + 本地 OCR 提取事项，完整保留原始证据",
+                accentColor = Color(0xFFFFB8DB),
+                actions = listOf(
+                    SakugaNodeAction("提取", Color(0xFFFFE77A)) { if (vm.input.isNotBlank() || vm.draftImageBase64 != null) vm.extract() }
+                )
+            )
+            SakugaActionNodeCard(
+                nodeIndex = "03",
+                title = "由你修改确认",
+                description = "核对时间地点与关键追问，决定要不要落单",
+                accentColor = Color(0xFF9EDBFF),
+                actions = listOf(
+                    SakugaNodeAction("任务", Color(0xFF9BF2BA)) { vm.requestNavigate("tasks") }
+                )
+            )
+            SakugaActionNodeCard(
+                nodeIndex = "04",
+                title = "进入时空排程",
+                description = "顺路连办、避开夜间作息，一键确认今天计划",
+                accentColor = Color(0xFF9BF2BA),
+                actions = listOf(
+                    SakugaNodeAction("排程", Color(0xFFFFCB91)) { vm.requestNavigate("plans") },
+                    SakugaNodeAction("突发", Color(0xFFFFB8DB)) { vm.openDisruptionDialog() }
+                )
+            )
             HorizontalDivider(color = glass.hairline)
             Text("决定权，始终在你", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
             Text(
@@ -819,6 +844,19 @@ fun Inbox(vm: PilotViewModel) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { headerCard() }
+            item {
+                // #1-088 Seamless Youth Marquee
+                SakugaYouthMarquee(
+                    items = listOf(
+                        "LIFE PILOT · 拾序",
+                        "语音随口记",
+                        "本地中文 OCR 识图",
+                        "原文证据锚定",
+                        "同地点顺路连办",
+                        "突发一键双策略重排"
+                    )
+                )
+            }
             if (isWide) {
                 item {
                     Row(
@@ -1256,6 +1294,18 @@ fun TaskDraftFieldsEditor(
             enabled = fieldEnabled("deadline"),
             allowClear = true,
             showQuickPresets = true
+        )
+
+        // #1-225 Scrub Number Field with rubber-band bounce for fast duration dialing
+        val parsedDur = draft.durationMinutes.toIntOrNull()?.coerceIn(5, 240) ?: 30
+        SakugaScrubNumberField(
+            label = "拖拽快调耗时",
+            value = parsedDur,
+            onValueChange = { nextMin -> onDraftChange(draft.copy(durationMinutes = nextMin.toString())) },
+            range = 5..240,
+            step = 5,
+            unit = "分钟",
+            enabled = fieldEnabled("duration_minutes")
         )
 
         OutlinedTextField(

@@ -507,7 +507,8 @@ private fun VoiceLiveDot(active: Boolean) {
 }
 
 /**
- * Interactive 168dp iOS 26 Liquid Glass Fluid Voice Orb with 3 expanding acoustic ripples + AGSL swirl.
+ * Interactive 188dp Sakuga Cel-Shaded 3D Acoustic Dot-Matrix Voice Orb (#1-173 Thinking Orb: Listening)
+ * paired with expanding sakura-violet shockwave rings and tactile mic/stop badge.
  */
 @Composable
 private fun LiquidVoiceOrb(
@@ -539,109 +540,79 @@ private fun LiquidVoiceOrb(
         }
     }
 
-    val orbShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(IOS_VOICE_ORB_AGSL) }.getOrNull()
-        } else null
-    }
     val listeningFrac by animateFloatAsState(
         targetValue = if (isListening) 1f else 0f,
         animationSpec = tween(360),
         label = "orbListenFrac"
     )
+    val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
 
     Box(
         modifier = Modifier.size(188.dp),
         contentAlignment = Alignment.Center
     ) {
-        // 3 expanding optical acoustic ripple rings around the glass orb
+        // 3 expanding cel-shaded sakura-violet acoustic ripple rings
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseR = size.minDimension * 0.34f
+            val baseR = size.minDimension * 0.36f
             for (i in 0..2) {
-                val phase = ((elapsed * (0.42f + listeningFrac * 0.55f) + i * 0.333f) % 1f)
-                val radius = baseR + phase * (size.minDimension * 0.16f + amplitude * 18.dp.toPx())
-                val ringAlpha = (1f - phase) * (0.18f + listeningFrac * 0.34f + amplitude * 0.25f)
+                val phase = ((elapsed * (0.45f + listeningFrac * 0.60f) + i * 0.333f) % 1f)
+                val radius = baseR + phase * (size.minDimension * 0.15f + amplitude * 18.dp.toPx())
+                val ringAlpha = (1f - phase) * (0.24f + listeningFrac * 0.42f + amplitude * 0.24f)
+                val ringColor = if (i % 2 == 0) SakugaColors.Accent else SakugaColors.Line
                 drawCircle(
-                    color = if (glass.isDark) Color(0xFF9AC5F0).copy(alpha = ringAlpha)
-                    else glass.fogBlue.copy(alpha = ringAlpha),
+                    color = ringColor.copy(alpha = ringAlpha),
                     radius = radius,
                     center = center,
-                    style = Stroke(width = (1.6f + (1f - phase) * 1.4f).dp.toPx())
+                    style = Stroke(width = (2.0f + (1f - phase) * 1.6f).dp.toPx())
                 )
             }
         }
 
-        // Core floating crystal voice sphere
+        // Core #1-173 3D latitude dot-matrix listening orb + cel-shaded center mic/stop button
         Box(
             modifier = Modifier
-                .size(116.dp)
+                .size(138.dp)
                 .graphicsLayer {
                     val s = pressScale * listenScale
                     scaleX = s
                     scaleY = s
                 }
-                .shadow(
-                    elevation = if (isListening) 20.dp else 12.dp,
-                    shape = CircleShape,
-                    ambientColor = glass.fogBlue,
-                    spotColor = glass.fogBlue
-                )
                 .clip(CircleShape)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            if (orbShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val brush = remember(orbShader) { ShaderBrush(orbShader) }
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    orbShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                    orbShader.setFloatUniform("time", elapsed)
-                    orbShader.setFloatUniform("amp", amplitude)
-                    orbShader.setFloatUniform("listening", listeningFrac)
-                    orbShader.setFloatUniform("darkMode", if (glass.isDark) 1f else 0f)
-                    drawCircle(brush = brush)
-                }
-            } else {
-                // Smooth Canvas crystal sphere fallback for Android 8–12
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFFFFF), Color(0xFFB5D6F4), glass.fogBlue, Color(0xFF28415E)),
-                            center = Offset(size.width * 0.34f, size.height * 0.30f),
-                            radius = size.width * 0.85f
-                        )
-                    )
-                }
-            }
-
-            // Crisp luminous glass rim around the sphere
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(
-                        BorderStroke(
-                            1.5.dp,
-                            Brush.linearGradient(listOf(Color(0xF5FFFFFF), Color(0x55B5D6F4), Color(0xAAFFFFFF)))
-                        ),
-                        CircleShape
-                    )
+            SakugaThinkingOrb(
+                mode = SakugaOrbMode.LISTENING,
+                size = 138.dp,
+                amplitude = amplitude,
+                active = isListening
             )
 
-            // Center icon: Microphone when idle, clean soft stop square when listening
-            if (isListening) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xF5FFFFFF))
-                )
-            } else {
-                Icon(
-                    imageVector = LifePilotIcons.Mic,
-                    contentDescription = "点击开始语音录入",
-                    tint = Color(0xF8FFFFFF),
-                    modifier = Modifier.size(34.dp)
-                )
+            // Tactile cel-shaded center badge (Sakura stop square when listening, Indigo mic when idle)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) SakugaColors.Accent else SakugaColors.Line)
+                    .border(2.2.dp, inkColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isListening) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White)
+                    )
+                } else {
+                    Icon(
+                        imageVector = LifePilotIcons.Mic,
+                        contentDescription = "点击开始语音录入",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     }
@@ -688,10 +659,11 @@ private fun LiquidVoiceWaveformBars(
             }
             val barH = size.height * hFrac
             val x = startX + i * (barWidth + gap)
+            val baseCol = if (i % 2 == 0) SakugaColors.Accent else SakugaColors.Line
             val color = if (isListening) {
-                glass.fogBlue.copy(alpha = 0.48f + envelope * 0.48f)
+                baseCol.copy(alpha = 0.58f + envelope * 0.42f)
             } else {
-                glass.fogBlue.copy(alpha = 0.24f + envelope * 0.24f)
+                baseCol.copy(alpha = 0.28f + envelope * 0.28f)
             }
             drawRoundRect(
                 color = color,

@@ -108,20 +108,16 @@ fun PlanningScreen(vm: PilotViewModel) {
                 Text("结束时间须晚于开始时间，且跨度不超过 7 天。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
 
-            Text("缓冲时间（每 5 分钟吸附，0–120 分钟）", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
-            Slider(
+            Text("缓冲时间（快拖体验 #1-268 拖影滑块，0–120 分钟）", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
+            SakugaDragTrailSlider(
                 value = (vm.planBuffer.toIntOrNull() ?: 10).coerceIn(0, 120).toFloat(),
-                onValueChange = { raw ->
-                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(0, 120)
-                    vm.updatePlanWindow(buffer = snapped.toString())
+                onValueChange = { snapped ->
+                    vm.updatePlanWindow(buffer = snapped.toInt().coerceIn(0, 120).toString())
                 },
                 valueRange = 0f..120f,
-                steps = 23,
-                enabled = !vm.busy,
-                colors = SliderDefaults.colors(
-                    thumbColor = glass.fogBlue,
-                    activeTrackColor = glass.fogBlue
-                )
+                step = 5f,
+                unitSuffix = "分",
+                enabled = !vm.busy
             )
 
             OutlinedTextField(
@@ -143,7 +139,7 @@ fun PlanningScreen(vm: PilotViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("自动避开夜间作息时段（23:00–08:00）", style = MaterialTheme.typography.bodyMedium, color = glass.carbonInk)
-                Switch(
+                SakugaSmearToggle(
                     checked = vm.respectRestHours,
                     onCheckedChange = { vm.updatePlanWindow(restHours = it) },
                     enabled = !vm.busy
@@ -403,6 +399,8 @@ private fun PlanCard(plan: JSONObject, proposal: Boolean, vm: PilotViewModel) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("选择调整取舍", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
                     Text("对比两种排程策略的覆盖率与移动代价，仅确认当前选中方案。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    // #2-130 Decision Tree Path lighting up the chosen planning branch in gold & sakura!
+                    SakugaDecisionTreeBanner(selectedStrategyKey = selectedOption)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         alternatives.forEach { alt ->
                             val key = alt.getString("key")

@@ -21,6 +21,9 @@
 - android/app/src/main/java/cn/shixu/lifepilot/MainActivity.kt
 - android/app/src/main/java/cn/shixu/lifepilot/PilotViewModel.kt
 - android/app/src/main/java/cn/shixu/lifepilot/PlanningScreen.kt
+- android/app/src/main/java/cn/shixu/lifepilot/SakugaControls.kt
+- android/app/src/main/java/cn/shixu/lifepilot/SakugaMotionComponents.kt
+- android/app/src/main/java/cn/shixu/lifepilot/SakugaVfxEngine.kt
 - android/app/src/main/java/cn/shixu/lifepilot/SessionStore.kt
 - android/app/src/main/java/cn/shixu/lifepilot/Theme.kt
 - android/app/src/main/java/cn/shixu/lifepilot/TodayWidgetProvider.kt

@@ -1174,6 +1174,10 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         execute(action = action)
     }
 
+    fun clearNotice() {
+        notice = null
+    }
+
     // ---- Innovation 1: Disruption Copilot ("临时有变？一句话动态救急重排") ----
 
     fun openDisruptionDialog() {

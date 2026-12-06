@@ -145,6 +145,47 @@ fun TodayScreen(vm: PilotViewModel) {
                         contentDescription = "刷新数据",
                         enabled = !vm.busy
                     )
+                    // #1-248 Liquid Create Menu: morphing capsule expanding into 5 colorful quick actions
+                    SakugaLiquidCreateMenu(
+                        enabled = !vm.busy,
+                        items = listOf(
+                            SakugaCreateMenuItem(
+                                title = "快速记任务",
+                                subtitle = "秒建待办与截止时间",
+                                badgeColor = Color(0xFFFFE77A),
+                                icon = LifePilotIcons.Tasks,
+                                onClick = { vm.openQuickAdd(day) }
+                            ),
+                            SakugaCreateMenuItem(
+                                title = "添加固定日程",
+                                subtitle = "课程、会议或固定占位",
+                                badgeColor = Color(0xFF9EDBFF),
+                                icon = LifePilotIcons.Calendar,
+                                onClick = { vm.openEventModal(null, day) }
+                            ),
+                            SakugaCreateMenuItem(
+                                title = "语音随口记",
+                                subtitle = "实时中文声纹转写整理",
+                                badgeColor = Color(0xFFFFB8DB),
+                                icon = LifePilotIcons.Mic,
+                                onClick = { vm.openVoiceStudio("inbox") }
+                            ),
+                            SakugaCreateMenuItem(
+                                title = "突发一键重排",
+                                subtitle = "一句话生成双策略应急方案",
+                                badgeColor = Color(0xFFFFCB91),
+                                icon = LifePilotIcons.Bolt,
+                                onClick = { vm.openDisruptionDialog() }
+                            ),
+                            SakugaCreateMenuItem(
+                                title = "拍课表导入",
+                                subtitle = "OCR 识图批量写入周日历",
+                                badgeColor = Color(0xFF9BF2BA),
+                                icon = LifePilotIcons.ScanImport,
+                                onClick = { vm.openScheduleImportDialog() }
+                            )
+                        )
+                    )
                     GlassPrimaryButton(
                         onClick = { vm.openQuickAdd(day) },
                         enabled = !vm.busy,
@@ -201,6 +242,25 @@ fun TodayScreen(vm: PilotViewModel) {
                     enabled = !vm.busy,
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            // #1-270 Storm Progress Bar tracking today's completion momentum!
+            val totalForProgress = pendingTasks.size + completedOnDayCount
+            val todayProgress = if (totalForProgress == 0) 0f else completedOnDayCount.toFloat() / totalForProgress.toFloat()
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("今日推进风暴进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                    Text(
+                        if (totalForProgress == 0) "待开启" else "${(todayProgress * 100).toInt()}%（$completedOnDayCount / $totalForProgress）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.fogBlue
+                    )
+                }
+                SakugaStormProgress(progress = todayProgress)
             }
         }
     }
@@ -396,58 +456,19 @@ fun TodayScreen(vm: PilotViewModel) {
                     }
                 }
             } else {
-                val topIds = topPriorityTasks.map { it.getString("id") }
-                Column {
-                    topPriorityTasks.forEachIndexed { idx, task ->
-                        val taskId = task.getString("id")
-                        if (idx > 0) HorizontalDivider(color = glass.hairline)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = !vm.busy) { vm.openTask(task) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            GlassCircleCheckbox(
-                                checked = task.optString("status") == "done",
-                                onCheckedChange = { vm.changeTaskStatus(task, if (task.optString("status") == "done") "todo" else "done") },
-                                enabled = !vm.busy
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(task.getString("title"), style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
-                                val dl = task.optional("deadline")
-                                val dur = task.optional("duration_minutes")
-                                Text(
-                                    text = buildString {
-                                        append(if (dl.isNotBlank()) WorkspaceLogic.formatShortReadable(dl, zone) else "暂未设置截止")
-                                        if (dur.isNotBlank()) append(" · $dur 分钟")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = glass.mutedInk
-                                )
-                            }
-                            if (task.optString("priority") == "high") {
-                                Box(modifier = Modifier.size(6.dp).background(glass.fogBlue, CircleShape))
-                            }
-                            if (topPriorityTasks.size > 1) {
-                                Row {
-                                    IconButton(
-                                        onClick = { vm.movePriorityTask(taskId, topIds, -1) },
-                                        enabled = !vm.busy && idx > 0,
-                                        modifier = Modifier.size(28.dp)
-                                    ) { Text("↑", color = glass.mutedInk) }
-                                    IconButton(
-                                        onClick = { vm.movePriorityTask(taskId, topIds, 1) },
-                                        enabled = !vm.busy && idx < topPriorityTasks.lastIndex,
-                                        modifier = Modifier.size(28.dp)
-                                    ) { Text("↓", color = glass.mutedInk) }
-                                }
-                            }
-                        }
+                // #1-239 Stacked To-Do Tower: candy-colored cel-shaded bricks with slash VFX & gravity drop!
+                SakugaTodoTower(
+                    tasks = topPriorityTasks,
+                    zone = zone,
+                    enabled = !vm.busy,
+                    onOpenTask = { vm.openTask(it) },
+                    onCompleteTask = { task ->
+                        vm.changeTaskStatus(task, if (task.optString("status") == "done") "todo" else "done")
+                    },
+                    onMoveTask = { taskId, orderedIds, delta ->
+                        vm.movePriorityTask(taskId, orderedIds, delta)
                     }
-                }
+                )
             }
         }
     }

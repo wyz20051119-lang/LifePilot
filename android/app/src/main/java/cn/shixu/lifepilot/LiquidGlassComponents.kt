@@ -416,24 +416,24 @@ half4 main(float2 fragCoord) {
     float glowA = exp(-dot(p - orbA, p - orbA) * 1.45);
     float glowB = exp(-dot(p - orbB, p - orbB) * 1.65);
 
-    // Light palette: Glacial pearl + misty fog-blue + cool ice-aqua dispersion + architectural slate shadow
-    float3 lightBase = float3(0.925, 0.949, 0.976);
-    float3 lightMid  = float3(0.745, 0.824, 0.902);
-    float3 lightDeep = float3(0.455, 0.588, 0.725);
-    float3 lightAqua = float3(0.800, 0.898, 0.968);
+    // Light palette: Sakuga Anime Paper (#F7F6FC) + soft lavender (#DCD8FF) + subtle sakura mist (#FFD9EC)
+    float3 lightBase = float3(0.969, 0.965, 0.988);
+    float3 lightMid  = float3(0.910, 0.898, 0.988);
+    float3 lightDeep = float3(0.790, 0.770, 0.985);
+    float3 lightAqua = float3(0.992, 0.878, 0.942);
     float3 lightSpec = float3(1.000, 1.000, 1.000);
 
-    float3 colLight = mix(lightBase, lightMid, smoothstep(0.14, 0.82, fold));
-    colLight = mix(colLight, lightDeep, clamp(glowA * 0.52 + (1.0 - fold) * 0.24, 0.0, 0.64));
-    colLight = mix(colLight, lightAqua, clamp(glowB * 0.58 + caustic2 * 0.35, 0.0, 0.58));
-    colLight = mix(colLight, lightSpec, clamp(caustic * 0.62 + glowB * 0.20, 0.0, 0.74));
+    float3 colLight = mix(lightBase, lightMid, smoothstep(0.18, 0.86, fold));
+    colLight = mix(colLight, lightDeep, clamp(glowA * 0.36 + (1.0 - fold) * 0.14, 0.0, 0.45));
+    colLight = mix(colLight, lightAqua, clamp(glowB * 0.42 + caustic2 * 0.25, 0.0, 0.40));
+    colLight = mix(colLight, lightSpec, clamp(caustic * 0.50 + glowB * 0.20, 0.0, 0.65));
 
-    // Dark palette: Deep obsidian sapphire + nocturnal fog-blue + moonlit crystal caustic ridges
-    float3 darkBase = float3(0.043, 0.067, 0.106);
-    float3 darkMid  = float3(0.098, 0.173, 0.267);
-    float3 darkDeep = float3(0.184, 0.325, 0.486);
-    float3 darkAqua = float3(0.275, 0.443, 0.624);
-    float3 darkSpec = float3(0.690, 0.820, 0.945);
+    // Dark palette: Midnight Manga Indigo (#12102B) + violet glow (#3A337A) + sakura highlight
+    float3 darkBase = float3(0.071, 0.063, 0.169);
+    float3 darkMid  = float3(0.118, 0.102, 0.282);
+    float3 darkDeep = float3(0.227, 0.200, 0.478);
+    float3 darkAqua = float3(0.420, 0.165, 0.365);
+    float3 darkSpec = float3(0.722, 0.702, 1.000);
 
     float3 colDark = mix(darkBase, darkMid, smoothstep(0.15, 0.85, fold));
     colDark = mix(colDark, darkDeep, clamp(glowA * 0.65 + (1.0 - fold) * 0.20, 0.0, 0.72));
@@ -639,83 +639,44 @@ fun Modifier.iosLiquidGlassSurface(
 ): Modifier {
     val glass = LocalGlassPalette.current
     val shape = RoundedCornerShape(cornerRadius)
-    val outerRim = Brush.linearGradient(
-        colors = if (glass.isDark) {
-            listOf(
-                Color(0xA6E0F0FF),
-                Color(0x2E9BC0E6),
-                Color(0x14335173),
-                Color(0x74B4D5F8)
-            )
-        } else {
-            listOf(
-                Color(0xFFFFFFFF),
-                Color(0x7CE6F2FC),
-                Color(0x36436180),
-                Color(0xD8FFFFFF)
-            )
-        }
-    )
+    val strokeColor = if (glass.isDark) SakugaColors.Shade else SakugaColors.Ink
+    val shadowOffsetDp = if (elevation >= 8.dp) 5.dp else 3.dp
+    val borderW = if (elevation >= 8.dp) 2.4.dp else 2.dp
 
     return this
-        .shadow(
-            elevation = elevation,
-            shape = shape,
-            ambientColor = glass.shadowTint,
-            spotColor = glass.shadowTint
-        )
-        .clip(shape)
-        .background(fillColor)
         .drawWithContent {
-            val w = size.width
-            val h = size.height
-            val rPx = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
-
-            // 1. Convex upper-left specular dome reflection + subtle lower-right caustic glow
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        glass.sheenTop.copy(alpha = (glass.sheenTop.alpha + pressGlow * 0.22f).coerceAtMost(1f)),
-                        Color.Transparent,
-                        Color.Transparent,
-                        glass.sheenBottom
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h)
-                )
-            )
-
-            // 2. Soft top liquid meniscus highlight band (gives curved lens thickness)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        if (glass.isDark) Color(0x28D4E8FF) else Color(0x6EFFFFFF),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = h * 0.24f
-                )
-            )
-
-            drawContent()
-
-            // 3. Subtle inset crystal bevel ring
-            val inset = 1.4.dp.toPx()
+            val rPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+            val ox = shadowOffsetDp.toPx()
+            val oy = (shadowOffsetDp + 1.dp).toPx()
+            // Signature Sakuga solid cel-shaded lavender offset drop shadow
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        if (glass.isDark) Color(0x4AD4E8FF) else Color(0xB8FFFFFF),
-                        Color.Transparent,
-                        if (glass.isDark) Color(0x1E8FB8E6) else Color(0x32FFFFFF)
-                    )
-                ),
-                topLeft = Offset(inset, inset),
-                size = Size((w - inset * 2f).coerceAtLeast(0f), (h - inset * 2f).coerceAtLeast(0f)),
-                cornerRadius = CornerRadius((rPx - inset).coerceAtLeast(0f)),
-                style = Stroke(width = 0.85.dp.toPx())
+                color = glass.shadowTint,
+                topLeft = Offset(ox, oy),
+                size = size,
+                cornerRadius = CornerRadius(rPx, rPx)
+            )
+            // Crisp comic card fill
+            drawRoundRect(
+                color = fillColor,
+                size = size,
+                cornerRadius = CornerRadius(rPx, rPx)
+            )
+            if (pressGlow > 0.01f) {
+                drawRoundRect(
+                    color = SakugaColors.Accent.copy(alpha = pressGlow * 0.16f),
+                    size = size,
+                    cornerRadius = CornerRadius(rPx, rPx)
+                )
+            }
+            drawContent()
+            // Crisp comic ink outline
+            drawRoundRect(
+                color = strokeColor,
+                size = size,
+                cornerRadius = CornerRadius(rPx, rPx),
+                style = Stroke(width = borderW.toPx())
             )
         }
-        .border(BorderStroke(1.2.dp, outerRim), shape)
 }
 
 /**
@@ -796,7 +757,7 @@ fun GlassIconCircleButton(
 }
 
 /**
- * Refined 22dp circular hairline glass checkbox with bouncy liquid check animation.
+ * #1-269 Slash Checkbox (斩击复选框): delegates directly to SakugaSlashCheckbox across the entire app!
  */
 @Composable
 fun GlassCircleCheckbox(
@@ -805,54 +766,16 @@ fun GlassCircleCheckbox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val glass = LocalGlassPalette.current
-    val scale by animateFloatAsState(
-        targetValue = if (checked) 1.04f else 0.96f,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium),
-        label = "chkScale"
+    SakugaSlashCheckbox(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled
     )
-    val fillColor by animateColorAsState(
-        targetValue = if (checked) glass.fogBlue else glass.inputFill.copy(alpha = 0.48f),
-        animationSpec = tween(180),
-        label = "chkFill"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (checked) glass.rimTop else glass.carbonInk.copy(alpha = 0.36f),
-        animationSpec = tween(180),
-        label = "chkBorder"
-    )
-
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(CircleShape)
-                .background(fillColor)
-                .border(BorderStroke(1.4.dp, borderColor), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (checked) {
-                Icon(
-                    imageVector = LifePilotIcons.CheckDone,
-                    contentDescription = "已完成",
-                    tint = Color(0xFFF7FAFE),
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-    }
 }
 
 /**
- * iOS 26 Tinted Liquid Glass capsule button:
- * Translucent fog-blue body with bright top meniscus reflection, opposing specular rim, and bouncy gel press.
+ * #1-266 Impact Button (冲击按钮): delegates directly to SakugaImpactButton across the entire app!
  */
 @Composable
 fun GlassPrimaryButton(
@@ -861,69 +784,13 @@ fun GlassPrimaryButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
-    val glass = LocalGlassPalette.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.945f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "btnScale"
+    SakugaImpactButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        filledPrimary = true,
+        content = content
     )
-    val pressGlow by animateFloatAsState(
-        targetValue = if (pressed && enabled) 1f else 0f,
-        animationSpec = tween(140),
-        label = "btnGlow"
-    )
-    val shape = RoundedCornerShape(999.dp)
-    val topColor = if (glass.isDark) Color(0xE05E83AC) else Color(0xEB57799E)
-    val bottomColor = if (glass.isDark) Color(0xE03C5A7C) else Color(0xEB3B5675)
-
-    Box(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.45f }
-            .shadow(if (glass.isDark) 10.dp else 7.dp, shape, ambientColor = glass.fogBlue, spotColor = glass.fogBlue)
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
-            .drawWithContent {
-                // Glossy upper glass meniscus reflection
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0x5AFFFFFF).copy(alpha = 0.35f + pressGlow * 0.24f),
-                            Color(0x10FFFFFF),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.55f
-                    )
-                )
-                drawContent()
-            }
-            .border(
-                BorderStroke(
-                    1.15.dp,
-                    Brush.linearGradient(
-                        listOf(Color(0xCCFFFFFF), Color(0x33FFFFFF), Color(0x28101824), Color(0x88CFE4FA))
-                    )
-                ),
-                shape
-            )
-            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 11.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        CompositionLocalProvider(
-            LocalContentColor provides Color(0xFFF8FBFF),
-            LocalTextStyle provides MaterialTheme.typography.labelLarge
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                content = content
-            )
-        }
-    }
 }
 
 /**
@@ -1230,35 +1097,14 @@ fun WaveLoadingDots(color: Color = Color.White, modifier: Modifier = Modifier) {
 }
 
 /**
- * Animated liquid progress capsule.
+ * #1-270 Storm Progress Bar (风暴进度条): delegates directly to SakugaStormProgress across the entire app!
  */
 @Composable
 fun AnimatedGlassProgress(
     progress: Float,
     modifier: Modifier = Modifier
 ) {
-    val glass = LocalGlassPalette.current
-    val animated by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
-        label = "reviewProgress"
-    )
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(glass.inputFill.copy(alpha = 0.65f))
-            .border(BorderStroke(0.75.dp, glass.rimTop.copy(alpha = 0.6f)), RoundedCornerShape(999.dp))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(animated)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(999.dp))
-                .background(Brush.horizontalGradient(listOf(Color(0xFF5D81A8), glass.fogBlue)))
-        )
-    }
+    SakugaStormProgress(progress = progress, modifier = modifier)
 }
 
 /**
@@ -1320,8 +1166,8 @@ fun GlassSegmentedSwitch(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) glass.carbonInk else glass.mutedInk
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else glass.mutedInk
                     )
                 }
             }
@@ -1461,14 +1307,23 @@ fun GlassFloatingDock(
                 .width(66.dp)
         ) {
             if (activeIndex >= 0) {
+                // #1-147 Gooey Trail droplet following behind the active sakura capsule
+                SakugaGooeyTrailLayer(
+                    leadOffsetDp = pillOffsetY,
+                    targetOffsetDp = targetY,
+                    vertical = true,
+                    color = glass.pillActiveFill,
+                    inkColor = glass.rimTop,
+                    modifier = Modifier.matchParentSize()
+                )
                 Box(
                     modifier = Modifier
                         .offset(y = pillOffsetY)
                         .fillMaxWidth()
                         .height(itemHeight)
                         .graphicsLayer {
-                            scaleY = 1f + travelStretch * 0.22f
-                            scaleX = 1f - travelStretch * 0.08f
+                            scaleY = 1f + travelStretch * 0.25f
+                            scaleX = 1f - travelStretch * 0.12f
                         }
                         .iosLiquidGlassSurface(
                             cornerRadius = 999.dp,
@@ -1498,7 +1353,7 @@ fun GlassFloatingDock(
                         Icon(
                             imageVector = item.icon,
                             contentDescription = item.label,
-                            tint = if (selected) (if (glass.isDark) glass.carbonInk else glass.fogBlueHover) else glass.carbonInk.copy(alpha = 0.72f),
+                            tint = if (selected) Color.White else glass.carbonInk.copy(alpha = 0.78f),
                             modifier = Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
                         )
                         Spacer(Modifier.height(2.dp))
@@ -1507,7 +1362,7 @@ fun GlassFloatingDock(
                             fontSize = 10.sp,
                             lineHeight = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) (if (glass.isDark) glass.carbonInk else glass.fogBlueHover) else glass.mutedInk,
+                            color = if (selected) Color.White else glass.mutedInk,
                             maxLines = 1
                         )
                     }
@@ -1537,14 +1392,22 @@ fun GlassFloatingDock(
             val travelStretch = (abs((pillOffsetX - targetX).value) / slotWidth.value.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
             if (activeIndex >= 0) {
+                SakugaGooeyTrailLayer(
+                    leadOffsetDp = pillOffsetX,
+                    targetOffsetDp = targetX,
+                    vertical = false,
+                    color = glass.pillActiveFill,
+                    inkColor = glass.rimTop,
+                    modifier = Modifier.matchParentSize()
+                )
                 Box(
                     modifier = Modifier
                         .offset(x = pillOffsetX)
                         .width(slotWidth)
                         .height(50.dp)
                         .graphicsLayer {
-                            scaleX = 1f + travelStretch * 0.20f
-                            scaleY = 1f - travelStretch * 0.08f
+                            scaleX = 1f + travelStretch * 0.25f
+                            scaleY = 1f - travelStretch * 0.12f
                         }
                         .iosLiquidGlassSurface(
                             cornerRadius = 999.dp,
@@ -1574,7 +1437,7 @@ fun GlassFloatingDock(
                         Icon(
                             imageVector = item.icon,
                             contentDescription = item.label,
-                            tint = if (selected) (if (glass.isDark) glass.carbonInk else glass.fogBlueHover) else glass.carbonInk.copy(alpha = 0.72f),
+                            tint = if (selected) Color.White else glass.carbonInk.copy(alpha = 0.78f),
                             modifier = Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
                         )
                         Spacer(Modifier.height(2.dp))
@@ -1583,7 +1446,7 @@ fun GlassFloatingDock(
                             fontSize = 10.sp,
                             lineHeight = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) (if (glass.isDark) glass.carbonInk else glass.fogBlueHover) else glass.mutedInk,
+                            color = if (selected) Color.White else glass.mutedInk,
                             maxLines = 1
                         )
                     }
