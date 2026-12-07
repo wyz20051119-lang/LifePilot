@@ -16,5 +16,5 @@ def client(monkeypatch):
     from app.main import app
     with TestClient(app, headers={'X-API-Key': 'test-token'}) as client:
         with psycopg.connect(url) as conn:
-            conn.execute('TRUNCATE plans, fixed_events, tasks, sources, workspace_account, focus_sessions CASCADE')
+            conn.execute('TRUNCATE plans, fixed_events, tasks, sources, workspace_account, focus_sessions, location_cache CASCADE')
         yield client

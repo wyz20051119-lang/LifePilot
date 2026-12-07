@@ -23,6 +23,7 @@ from .database import connect
 from .account import authorize, init_account_tables, router as account_router
 from .assistant import router as assistant_router
 from .copilot import router as copilot_router
+from .map_planning import init_map_tables, router as map_router
 from .planning import router as planning_router
 from .review import review_candidate, revision
 
@@ -39,6 +40,7 @@ async def lifespan(app):
         raise RuntimeError('Set API_TOKEN to a token of at least 6 characters')
     with connect() as conn:
         init_account_tables(conn)
+        init_map_tables(conn)
         conn.execute('''CREATE TABLE IF NOT EXISTS sources (
             id UUID PRIMARY KEY, text TEXT NOT NULL, timezone TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), candidates JSONB,
@@ -81,9 +83,19 @@ workspace_router = APIRouter(dependencies=[Depends(authorize)])
 async def browser_security_headers(request, call_next):
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     if not request.url.path.startswith(('/docs', '/redoc')):
-        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://webapi.amap.com https://*.amap.com https://*.autonavi.com; "
+            "style-src 'self' 'unsafe-inline' https://webapi.amap.com https://*.amap.com https://*.autonavi.com; "
+            "img-src 'self' data: blob: https://*.amap.com https://*.autonavi.com; "
+            "connect-src 'self' https://webapi.amap.com https://restapi.amap.com https://vdata.amap.com https://*.amap.com https://*.autonavi.com; "
+            "worker-src 'self' blob:; "
+            "child-src 'self' blob:; "
+            "font-src 'self' data: https://*.amap.com https://*.autonavi.com; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
     response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -426,4 +438,5 @@ app.include_router(workspace_router)
 app.include_router(planning_router, dependencies=[Depends(authorize)])
 app.include_router(copilot_router, dependencies=[Depends(authorize)])
 app.include_router(assistant_router, dependencies=[Depends(authorize)])
+app.include_router(map_router, dependencies=[Depends(authorize)])
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parents[2] / 'web' / 'public', html=True), name='web')

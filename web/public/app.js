@@ -6,6 +6,7 @@ import { installSakugaVfx, sakugaStage } from './sakuga-vfx.js';
 import { installSakugaMotionSuite, refreshSakugaMotionDom, animatePriorityBrickExit } from './sakuga-motion.js';
 import { createWebCopilot } from './sakuga-copilot.js';
 import { createWebAssistant } from './sakuga-assistant.js';
+import { createMapPlanner } from './map-planning.js';
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#delete-dialog');
 const unsavedDialog = document.querySelector('#unsaved-dialog');
@@ -18,7 +19,7 @@ const accountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChan
 const state = {
   settings: readWorkspaceSettings(),
   connected: false, busy: false, initialized: null, settingUp: false, authUsername: '', profile: null, profileDraft: null, health: null,
-  page: 'today', todayDay: dayKey(new Date()), weekStart: weekStartFor(), taskView: 'list', tagFilter: '', quickDraft: null, quickKey: null, modalEvent: null,
+  page: 'today', todayDay: dayKey(new Date()), mapDay: dayKey(new Date()), weekStart: weekStartFor(), taskView: 'list', tagFilter: '', quickDraft: null, quickKey: null, modalEvent: null,
   tasks: [], sources: [], events: [], plans: {}, planWindow: null, eventDraft: {}, eventBaseline: null, editEventId: null, filter: 'all', search: '', source: null, taskId: null,
   draft: sessionStorage.getItem('lifepilot.draft') || '', draftImage: null, pendingSource: null, pendingNavigation: null,
   candidateDrafts: new Map(), taskDraft: null, taskBaseline: null, taskUpdates: [], planChoices: new Map(), error: '', notice: '', retry: null, deletion: null
@@ -32,6 +33,7 @@ installSakugaVfx();
 installSakugaMotionSuite();
 let copilot;
 let assistant;
+let mapPlanner;
 
 const paths = {
   today: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
@@ -198,6 +200,7 @@ function buildRouteUrl() {
   const params = new URLSearchParams();
   if (state.page && state.page !== 'today') params.set('page', state.page);
   if (state.page === 'today' && state.todayDay && state.todayDay !== dayKey(new Date())) params.set('day', state.todayDay);
+  if (state.page === 'map' && state.mapDay && state.mapDay !== dayKey(new Date())) params.set('day', state.mapDay);
   if (state.page === 'tasks' && state.filter && state.filter !== 'all') params.set('filter', state.filter);
   if (state.page === 'calendar' && state.weekStart) params.set('week', state.weekStart);
   if (state.page === 'detail' && state.taskId) params.set('task', state.taskId);
@@ -245,7 +248,7 @@ function guardNavigation(proceed) {
 async function restoreRouteFromLocation(historyMode = 'replace') {
   const params = new URLSearchParams(location.search);
   const requested = params.get('page') || 'today';
-  const validPages = new Set(['today', 'inbox', 'tasks', 'calendar', 'plans', 'profile', 'detail', 'review']);
+  const validPages = new Set(['today', 'inbox', 'tasks', 'calendar', 'plans', 'map', 'profile', 'detail', 'review']);
   const page = validPages.has(requested) ? requested : 'today';
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -264,6 +267,12 @@ async function restoreRouteFromLocation(historyMode = 'replace') {
     const week = params.get('week');
     state.weekStart = week && datePattern.test(week) ? weekStartFor(week) : weekStartFor();
     show('calendar', null, historyMode);
+  } else if (page === 'map') {
+    const day = params.get('day');
+    const focusTid = params.get('task');
+    state.mapDay = day && datePattern.test(day) ? day : dayKey(new Date());
+    await mapPlanner.loadDay(state.mapDay, { focusTaskId: focusTid || null });
+    show('map', null, historyMode);
   } else if (page === 'detail') {
     const tid = params.get('task');
     if (tid && state.tasks.some(task => task.id === tid)) {
@@ -369,7 +378,7 @@ function updateTask(task) {
 }
 
 function navigation() {
-  const items = [['today', '今日总览', 'today'], ['inbox', '信息收集箱', 'inbox'], ['tasks', '我的任务', 'tasks'], ['calendar', '周日历', 'calendar'], ['plans', '生活计划', 'clock']];
+  const items = [['today', '今日总览', 'today'], ['inbox', '信息收集箱', 'inbox'], ['tasks', '我的任务', 'tasks'], ['calendar', '周日历', 'calendar'], ['plans', '生活计划', 'clock'], ['map', '地图规划', 'location']];
   const tools = [
     ['open-insights', '每日复盘', 'insights'],
     ['open-disruption', '突发重排', 'bolt'],
@@ -424,12 +433,12 @@ function tasksList(now = new Date()) {
   const query = state.search.trim().toLowerCase();
   const tasks = state.tasks.filter(task => taskMatchesStatus(task, state.filter, now) && (!state.tagFilter || (task.tags || []).includes(state.tagFilter)) && `${task.title} ${task.location || ''} ${(task.tags || []).join(' ')} ${task.notes || ''}`.toLowerCase().includes(query))
     .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.deadline ? new Date(a.deadline).getTime() : Infinity) - (b.deadline ? new Date(b.deadline).getTime() : Infinity));
-  if (state.taskView === 'board') return `<div class="task-board">${[['todo', '待办'], ['postponed', '延期'], ['done', '已完成']].map(([status, label]) => `<section class="board-column" data-board-status="${status}"><h2><span class="board-status-dot ${status}"></span>${label}<small>${tasks.filter(t => t.status === status).length}</small></h2>${tasks.filter(t => t.status === status).map(task => `<article class="board-task"><button class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><strong>${esc(task.title)}</strong><small>${esc(date(task.deadline))}</small><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>${task.notes ? `<p>${esc(task.notes.slice(0, 90))}</p>` : ''}</button><button class="text-button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 14)}${status === 'done' ? '恢复待办' : '完成任务'}</button></article>`).join('') || '<p class="board-empty">这里暂时没有任务</p>'}</section>`).join('')}</div>`;
+  if (state.taskView === 'board') return `<div class="task-board">${[['todo', '待办'], ['postponed', '延期'], ['done', '已完成']].map(([status, label]) => `<section class="board-column" data-board-status="${status}"><h2><span class="board-status-dot ${status}"></span>${label}<small>${tasks.filter(t => t.status === status).length}</small></h2>${tasks.filter(t => t.status === status).map(task => `<article class="board-task"><button class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><strong>${esc(task.title)}</strong><small>${esc(date(task.deadline))}</small><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>${task.notes ? `<p>${esc(task.notes.slice(0, 90))}</p>` : ''}</button><div class="board-task-actions"><button class="text-button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 14)}${status === 'done' ? '恢复待办' : '完成任务'}</button>${task.location ? `<button type="button" class="map-inline-locate" data-action="locate-map" data-id="${task.id}" ${disabled()}>${icon('location', 13)}定位</button>` : ''}</div></article>`).join('') || '<p class="board-empty">这里暂时没有任务</p>'}</section>`).join('')}</div>`;
   return tasks.length ? `<div class="panel"><div class="task-group-label">${icon('tasks', 14)}${state.filter === 'done' ? '已经完成的事' : '已确认的生活事务'}<span>· ${tasks.length} 项</span></div>${tasks.map(task => `<article class="task-row ${task.status === 'done' ? 'done' : ''}">
     <button type="button" class="check-button ${task.status === 'done' ? 'checked' : ''}" data-action="toggle" data-id="${task.id}" aria-label="${task.status === 'done' ? '恢复待办' : '标记完成'}：${esc(task.title)}" aria-pressed="${task.status === 'done'}" ${disabled()}>${task.status === 'done' ? icon('check', 15) : ''}</button>
     <button type="button" class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><div class="task-title-line"><span class="task-title">${esc(task.title)}</span>${task.priority === 'high' ? '<span class="tag warning">高优先级</span>' : task.status === 'postponed' ? '<span class="tag warning">已延期</span>' : ''}</div>
       <span class="task-meta"><span class="${taskMatchesStatus(task, 'overdue', now) ? 'overdue' : ''}">${icon('calendar', 14)}${esc(date(task.deadline))}</span><span>${icon('location', 14)}${esc(task.location || '地点待补充')}</span><span>${icon('clock', 14)}${task.duration_minutes ? `${task.duration_minutes} 分钟` : '耗时待补充'}</span></span><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>
-    </button><span class="task-chevron">${icon('arrow', 16)}</span></article>`).join('')}</div>` : `<div class="panel">${empty(state.search || state.filter !== 'all' ? '没有找到匹配的任务' : '给生活里的小事，一个落点', state.search || state.filter !== 'all' ? '换个关键词或筛选条件试试。' : '把一条生活信息放进收集箱，确认后就会出现在这里。', state.search || state.filter !== 'all' ? '' : `<button type="button" class="button secondary" data-action="new">${icon('plus', 16)}添加第一条信息</button>`)}</div>`;
+    </button>${task.location ? `<button type="button" class="map-inline-locate" data-action="locate-map" data-id="${task.id}" aria-label="在地图中定位：${esc(task.title)}" title="在地图中定位" ${disabled()}>${icon('location', 13)}定位</button>` : ''}<span class="task-chevron">${icon('arrow', 16)}</span></article>`).join('')}</div>` : `<div class="panel">${empty(state.search || state.filter !== 'all' ? '没有找到匹配的任务' : '给生活里的小事，一个落点', state.search || state.filter !== 'all' ? '换个关键词或筛选条件试试。' : '把一条生活信息放进收集箱，确认后就会出现在这里。', state.search || state.filter !== 'all' ? '' : `<button type="button" class="button secondary" data-action="new">${icon('plus', 16)}添加第一条信息</button>`)}</div>`;
 }
 
 function taskPage() {
@@ -551,7 +560,7 @@ function detailPage() {
   const subDone = subtasks.filter(s => s.done).length;
   const subRatio = subtasks.length ? subDone / subtasks.length : 0;
   return `<button type="button" class="text-button back-button" data-action="nav" data-page="tasks" ${disabled()}>${icon('back', 16)}返回我的任务</button>${heading(task.title, '你的安排，随时都可以调整。')}<div class="content-grid"><div class="content-main"><div class="panel panel-padding"><h2>任务详情</h2><div class="detail-status"><span class="tag ${task.status === 'done' ? 'success' : task.status === 'postponed' ? 'warning' : ''}">${statusLabel(task.status)}</span><span class="muted">来自你主动提供的生活信息</span></div><form id="task-form" autocomplete="off">${fields(state.taskDraft || task, 'task')}<div class="form-footer"><small class="muted">保存不会改变原始来源和证据。</small><button class="button" type="submit" ${disabled()}>保存修改</button></div></form>
-    <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="button secondary" type="button" data-action="start-focus-task" data-id="${task.id}" ${disabled()}>${icon('focus', 15)}开始专注</button><button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><p class="rail-description">延期仅记录状态，当前版本不会自动修改时间或重新排程。</p><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>
+    <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="button secondary" type="button" data-action="start-focus-task" data-id="${task.id}" ${disabled()}>${icon('focus', 15)}开始专注</button>${task.location ? `<button class="button secondary" type="button" data-action="locate-map" data-id="${task.id}" ${disabled()}>${icon('location', 15)}地图定位</button>` : ''}<button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><p class="rail-description">延期仅记录状态，当前版本不会自动修改时间或重新排程。</p><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>
     <section class="panel panel-padding planning-section">
       <div class="section-heading"><div><h2>微步骤拆解清单</h2><small>${subtasks.length ? `已完成 ${subDone} / ${subtasks.length} 步` : '大任务拆成 3–5 个低阻力小步骤，专注计时中同步勾选'}</small></div><button type="button" class="button secondary" data-action="breakdown-task" data-id="${task.id}" ${disabled()}>${subtasks.length ? '重新拆解' : '✦ AI 拆解步骤'}</button></div>
       ${subtasks.length ? `<div class="sakuga-storm-wrap" data-storm-ratio="${subRatio}"><div class="sakuga-storm-track"><span></span></div></div><div class="sakuga-subtask-list">${subtasks.map(st => `<label class="sakuga-subtask-row"><input type="checkbox" data-subtask-task="${esc(task.id)}" data-subtask-id="${esc(st.id)}" ${st.done ? 'checked' : ''} ${disabled()}><span class="${st.done ? 'done' : ''}">${esc(st.title)}</span><small>${st.minutes || 15} 分钟</small></label>`).join('')}</div>` : ''}
@@ -799,12 +808,12 @@ function planCard(plan, kind) {
     ${proposal && alternatives.length ? `<div class="plan-options"><h3>选择调整取舍</h3><p>两种规则策略的结果，仅确认当前选中方案，不保证全局最优。</p><canvas class="sakuga-tree-canvas" data-sakuga-tree="${esc(selected)}" aria-hidden="true"></canvas>${alternatives.map(item => `<button type="button" class="button secondary" data-action="choose-plan" data-id="${plan.id}" data-option="${item.key}" aria-pressed="${selected === item.key}" ${disabled()}>${esc(item.label)}</button>`).join('')}<dl>${alternatives.map(item => `<div><dt>${esc(item.label)}</dt><dd>${metricsText(item.metrics)}</dd></div>`).join('')}</dl></div>` : proposal && plan.base_plan_id ? '<p class="plan-hint">保留原安排与重新安排得到相同的任务时段。</p>' : ''}
     ${plan.metrics ? `<p class="plan-metrics" data-plan-metrics>${proposal ? '当前选择' : '确认结果'}：${metricsText(plan.metrics)}${!proposal && plan.selected_option ? ` · ${plan.selected_option === 'rebuild' ? '重新安排' : '保留原安排'}` : ''}</p>` : ''}
     ${plan.is_stale ? '<p class="plan-warning">任务或日程已变化。请重新生成或局部调整后再确认。</p>' : ''}
-    ${!plan.items.length ? '<p class="plan-hint">暂无可安排的任务。</p>' : `<ol class="plan-list">${plan.items.map(item => `<li><strong>${esc(item.title)}${item.chained_with_previous ? ` <span class="tag success">顺路连办 · 省 ${item.buffer_saved_minutes || 0} 分钟</span>` : ''}</strong><time>${esc(slot(item))}</time><small>${esc(item.location || '地点待补充')}${item.venue_hours ? ` · 开放 ${esc(item.venue_hours)}` : ''}</small></li>`).join('')}</ol>`}
+    ${!plan.items.length ? '<p class="plan-hint">暂无可安排的任务。</p>' : `<ol class="plan-list">${plan.items.map(item => `<li><div class="plan-item-head"><strong>${esc(item.title)}${item.chained_with_previous ? ` <span class="tag success">顺路连办 · 省 ${item.buffer_saved_minutes || 0} 分钟</span>` : ''}</strong>${item.location ? `<button type="button" class="map-inline-locate" data-action="locate-map" data-id="${esc(item.task_id)}" data-day="${esc(dayKey(item.start_at))}" ${disabled()}>${icon('location', 13)}地图定位</button>` : ''}</div><time>${esc(slot(item))}</time><small>${esc(item.location || '地点待补充')}${item.venue_hours ? ` · 开放 ${esc(item.venue_hours)}` : ''}</small></li>`).join('')}</ol>`}
     ${plan.fixed_events.length ? `<p class="plan-hint">已避开固定日程：${plan.fixed_events.map(e => esc(e.title)).join('、')}</p>` : ''}
     ${plan.unscheduled.length ? `<details class="plan-changes"><summary>未安排事项 · ${plan.unscheduled.length} 项（展开查看原因）</summary><ul class="plan-list">${plan.unscheduled.map(item => `<li><strong>${esc(item.title)}</strong><small>${esc(item.reason)}</small></li>`).join('')}</ul></details>` : ''}
     ${proposal && plan.base_plan_id ? `<details class="plan-changes" open><summary>调整依据与前后对比</summary>${plan.changes.map(change => `<div><strong>${esc(change.title)}</strong><span class="tag">${labels[change.kind]}</span><p>${esc(slot(change.before))} → ${esc(slot(change.after))}</p><small>${esc(change.reason)}</small></div>`).join('')}</details>` : ''}
     <p class="plan-hint">${plan.warnings.map(esc).join(' ')}</p>
-    <div class="detail-actions">${proposal ? `<button class="button" data-action="confirm-plan" data-id="${plan.id}" ${state.busy || plan.is_stale ? 'disabled' : ''}>确认方案</button><button class="button secondary" data-action="reject-plan" data-id="${plan.id}" ${disabled()}>取消方案</button>` : `<button class="button secondary" data-action="replan" data-id="${plan.id}" ${disabled()}>局部调整</button>`}</div>
+    <div class="detail-actions">${proposal ? `<button class="button" data-action="confirm-plan" data-id="${plan.id}" ${state.busy || plan.is_stale ? 'disabled' : ''}>确认方案</button><button class="button secondary" data-action="reject-plan" data-id="${plan.id}" ${disabled()}>取消方案</button>` : `<button class="button secondary" data-action="replan" data-id="${plan.id}" ${disabled()}>局部调整</button>${plan.items.length ? `<button class="button secondary" type="button" data-action="nav" data-page="map" data-day="${esc(dayKey(plan.items[0].start_at))}" ${disabled()}>${icon('location', 15)}查看地图路线</button>` : ''}`}</div>
   </section>`;
 }
 
@@ -830,7 +839,7 @@ function plansPage() {
 
 function breadcrumb() {
   const page = { review: 'inbox', detail: 'tasks' }[state.page] || state.page;
-  const label = { calendar: '周日历', plans: '生活计划', inbox: '信息收集箱', profile: '个人中心' }[page] || '我的任务';
+  const label = { calendar: '周日历', plans: '生活计划', map: '地图规划', inbox: '信息收集箱', profile: '个人中心' }[page] || '我的任务';
   return `<nav class="breadcrumb" aria-label="当前位置">
     <button type="button" class="breadcrumb-link" data-action="nav" data-page="today" aria-label="前往生活工作台" ${disabled()}>生活工作台</button>
     ${icon('arrow', 12)}
@@ -855,7 +864,7 @@ function render() {
         : '规则解析';
   const topbar = home || !state.connected ? '' : `<header class="topbar">${breadcrumb()}<div class="topbar-actions"><button class="icon-button" data-action="workspace-search" aria-label="搜索工作空间" ${disabled()}>${icon('search')}</button><button class="button topbar-add" data-action="quick-add" aria-label="快速新增" ${disabled()}>${icon('plus')}<span>新增</span></button><span class="mode-label"><span class="dot"></span>${modeText}</span><button type="button" class="text-button" data-action="refresh" aria-label="刷新数据" ${disabled()}>${icon('refresh', 16)}<span>刷新</span></button>${profileEntry()}</div></header>`;
   const feedback = `${state.error ? `<div class="error-banner" role="alert" tabindex="-1">${icon('alert', 18)}<span>${esc(state.error)}</span>${state.connected && state.retry ? '<button type="button" class="text-button" data-action="retry">重试</button>' : ''}</div>` : ''}${state.notice ? `<div class="notice" role="status">${icon('check', 18)}${esc(state.notice)}</div>` : ''}`;
-  const content = state.connected ? feedback + ({ today: () => todayPage(workspaceContext()), calendar: () => calendarPage(workspaceContext()), tasks: taskPage, inbox: inboxPage, review: reviewPage, detail: detailPage, plans: plansPage, profile: profilePage }[state.page] || taskPage)() : accessPage(feedback);
+  const content = state.connected ? feedback + ({ today: () => todayPage(workspaceContext()), calendar: () => calendarPage(workspaceContext()), tasks: taskPage, inbox: inboxPage, review: reviewPage, detail: detailPage, plans: plansPage, map: () => mapPlanner.renderPage(), profile: profilePage }[state.page] || taskPage)() : accessPage(feedback);
   const brand = home || !state.connected ? brandSignature() : '';
   const workspace = `${brand}<main class="workspace" id="main" tabindex="-1" aria-busy="${state.busy}">${topbar}${state.connected && state.busy ? '<div class="loading-bar" role="progressbar" aria-label="正在处理"><canvas class="sakuga-orb-canvas sm" data-sakuga-orb="working" aria-hidden="true"></canvas></div>' : ''}${content}${state.connected ? workspaceFooter() : ''}</main>`;
   const shell = root.firstElementChild;
@@ -898,6 +907,8 @@ function render() {
   copilot?.renderIsland();
   syncHomeMotion();
   syncAuthMotion();
+  if (state.connected && state.page === 'map') mapPlanner.mountAndPlot();
+  else mapPlanner?.resetInstance();
   restoreFocus(focus);
 }
 
@@ -987,8 +998,17 @@ document.addEventListener('input', event => {
 
 document.addEventListener('submit', event => {
   const form = event.target;
-  if (!['connection-form', 'profile-form', 'password-form', 'source-form', 'task-form', 'plan-form', 'event-form', 'quick-form', 'event-modal-form'].includes(form.id) && form.dataset.candidate === undefined) return;
+  if (!['connection-form', 'profile-form', 'password-form', 'source-form', 'task-form', 'plan-form', 'event-form', 'quick-form', 'event-modal-form', 'map-scope-form'].includes(form.id) && form.dataset.candidate === undefined) return;
   event.preventDefault();
+  if (form.id === 'map-scope-form') {
+    const scopeInput = form.querySelector('#map-city-scope');
+    mapPlanner.setCityScope(scopeInput?.value || '');
+    run(async () => {
+      await mapPlanner.loadDay(state.mapDay);
+      render();
+    });
+    return;
+  }
   if (state.busy) return;
   const confirmation = form.elements.confirm_password;
   if (confirmation && confirmation.value !== (form.elements.new_password || form.elements.password).value) {
@@ -1143,6 +1163,11 @@ document.addEventListener('click', event => {
       if (`${location.pathname}${location.search}` !== targetUrl) history.pushState({ page }, '', targetUrl);
 
       if (page === 'plans') run(async () => { await loadPlans(); show('plans', null, 'replace'); });
+      else if (page === 'map') run(async () => {
+        const targetDay = day || state.mapDay || dayKey(new Date());
+        await mapPlanner.loadDay(targetDay);
+        show('map', null, 'replace');
+      });
       else if (['today', 'calendar', 'tasks'].includes(page)) run(async () => {
         await load();
         if (page === 'tasks') { state.search = ''; state.filter = filter || 'all'; state.tagFilter = ''; }
@@ -1159,6 +1184,30 @@ document.addEventListener('click', event => {
     });
   }
   else if (action === 'quick-add') openQuick();
+  else if (action === 'locate-map') guardNavigation(() => {
+    const task = state.tasks.find(t => t.id === id);
+    const plannedItem = (state.plans.confirmed?.items || []).find(item => item.task_id === id);
+    const targetDay = button.dataset.day || (plannedItem ? dayKey(plannedItem.start_at) : task?.deadline ? dayKey(task.deadline) : state.todayDay || dayKey(new Date()));
+    run(async () => {
+      await mapPlanner.loadDay(targetDay, { focusTaskId: id });
+      show('map', null, 'push');
+    });
+  });
+  else if (action === 'map-shift-day') {
+    const nextDay = shiftDay(state.mapDay || dayKey(new Date()), Number(button.dataset.offset || 0));
+    run(async () => { await mapPlanner.loadDay(nextDay); syncUrl('replace'); render(); });
+  }
+  else if (action === 'map-today') {
+    const todayStr = dayKey(new Date());
+    run(async () => { await mapPlanner.loadDay(todayStr); syncUrl('replace'); render(); });
+  }
+  else if (action === 'map-mode') {
+    mapPlanner.setMode(button.dataset.mode);
+    render();
+  }
+  else if (action === 'map-focus-stop') mapPlanner.focusStop(id);
+  else if (action === 'map-fit-all') mapPlanner.fitAll();
+  else if (action === 'map-open-selected-task') mapPlanner.openSelectedTask();
   else if (action === 'timeline-date') openTimelineDate(state.todayDay);
   else if (action === 'switch-theme') revealTheme(button, () => {
     state.settings.dark = !state.settings.dark;
@@ -1349,6 +1398,7 @@ document.addEventListener('click', event => {
       if (state.sources.some(s => s.id === state.source.id)) state.source = await api(`/sources/${state.source.id}/extract`, 'POST');
       else state.page = 'inbox';
     }
+    if (state.page === 'map') await mapPlanner.loadDay(state.mapDay);
     if (conflicts.length) setNotice('其他端也修改了你正在编辑的字段。已保留你的输入，请核对后再保存。', { persistent: true });
     else setNotice('工作空间已更新。');
   });
@@ -1440,6 +1490,13 @@ document.addEventListener('change', event => {
   if (event.target.id === 'source-image-input' && event.target.files?.[0]) {
     attachImageFile(event.target.files[0]).catch(err => { state.error = err.message; render(); });
     event.target.value = '';
+  }
+  if (event.target.id === 'map-day-input' && /^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) {
+    run(async () => { await mapPlanner.loadDay(event.target.value); syncUrl('replace'); render(); });
+  }
+  if (event.target.id === 'map-include-backlog') {
+    mapPlanner.setIncludeBacklog(event.target.checked);
+    render();
   }
 });
 
@@ -1554,6 +1611,11 @@ document.addEventListener('change', event => {
 
 copilot = createWebCopilot({ api, state, load, loadPlans, show, setNotice, render });
 assistant = createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon });
+mapPlanner = createMapPlanner({
+  api, state, esc, icon, disabled, heading, shiftDay, dayKey, updateTask, render, setNotice,
+  openTask: id => guardNavigation(() => run(() => openTask(id)))
+});
+mapPlanner.installAutocomplete();
 render();
 sessionStorage.removeItem('lifepilot.token');
 run(async () => {
