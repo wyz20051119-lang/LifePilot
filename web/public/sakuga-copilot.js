@@ -162,18 +162,24 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       rec.lang = 'zh-CN';
       rec.continuous = true;
       rec.interimResults = true;
+      const baseText = (dialog?.querySelector('#web-voice-input')?.value ?? voiceText).trim();
       rec.onstart = () => {
         voiceListening = true;
         voiceStatus = '正在实时聆听中文语音… 说完点击声波球即可停止';
         renderModal();
       };
       rec.onresult = e => {
-        let finalStr = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          finalStr += e.results[i][0].transcript;
+        const finalParts = [];
+        let interimStr = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const piece = (e.results[i]?.[0]?.transcript || '').trim();
+          if (!piece) continue;
+          if (e.results[i].isFinal) finalParts.push(piece);
+          else interimStr += piece;
         }
-        if (finalStr.trim()) {
-          voiceText = voiceText ? `${voiceText.replace(/[，。\s]+$/, '')}，${finalStr.trim()}` : finalStr.trim();
+        const spoken = [...finalParts, interimStr.trim()].filter(Boolean).join('，');
+        if (spoken) {
+          voiceText = baseText ? `${baseText.replace(/[，。\s]+$/, '')}，${spoken}` : spoken;
           const area = dialog?.querySelector('#web-voice-input');
           if (area) area.value = voiceText;
           const orb = dialog?.querySelector('canvas[data-sakuga-orb="listening"]');
