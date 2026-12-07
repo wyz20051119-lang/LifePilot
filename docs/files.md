@@ -50,6 +50,7 @@
 - android/settings.gradle.kts
 - backend/app/__init__.py
 - backend/app/account.py
+- backend/app/assistant.py
 - backend/app/copilot.py
 - backend/app/database.py
 - backend/app/icalendar.py
@@ -157,6 +158,11 @@
 - web/public/home-scene.js
 - web/public/home.css
 - web/public/index.html
+- web/public/sakuga-assistant.js
+- web/public/sakuga-copilot.js
+- web/public/sakuga-motion.js
+- web/public/sakuga-theme.css
+- web/public/sakuga-vfx.js
 - web/public/styles.css
 - web/public/third-party/paper-shaders/LICENSE
 - web/public/third-party/paper-shaders/NOTICE
@@ -164,6 +170,7 @@
 - web/public/third-party/paper-shaders/shader-sizing.js
 - web/public/third-party/paper-shaders/shader-utils.js
 - web/public/third-party/paper-shaders/shaders/mesh-gradient.js
+- web/public/third-party/paper-shaders/shaders/metaballs-cel.js
 - web/public/third-party/paper-shaders/vertex-shader.js
 - web/public/third-party/threeui-LICENSE.txt
 - web/public/third-party/uiverse-wave-LICENSE.txt

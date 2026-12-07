@@ -6,13 +6,14 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="拾序 LifePilot，把生活中的碎片信息，整理成由你确认的生活任务。">
-  <meta name="theme-color" content="#F2F4F6">
+  <meta name="theme-color" content="#F7F6FC">
   <title>拾序 LifePilot · 生活事务工作台</title>
   <link rel="icon" href="/brand-mark.png" type="image/png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/auth.css">
   <link rel="stylesheet" href="/workspace-motion.css">
+  <link rel="stylesheet" href="/sakuga-theme.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -47,6 +48,8 @@
   <dialog id="quick-dialog" class="editor-dialog" aria-labelledby="quick-dialog-title"></dialog>
   <dialog id="event-dialog" class="editor-dialog" aria-labelledby="event-modal-title"></dialog>
   <dialog id="timeline-date-dialog" class="editor-dialog timeline-date-dialog" aria-labelledby="timeline-date-title"></dialog>
+  <dialog id="copilot-dialog" class="editor-dialog sakuga-copilot-dialog" aria-label="拾序 AI 助手"></dialog>
+  <div id="sakuga-dynamic-island" class="sakuga-island" hidden></div>
   <noscript>拾序需要启用 JavaScript 才能连接工作空间、整理和确认任务。</noscript>
 </body>
 </html>

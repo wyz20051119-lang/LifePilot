@@ -35,7 +35,7 @@ body:has(.glass-shell) { background: var(--paper-light); }
 body:has(.glass-shell) .home-scene { display: block; }
 .home-field {
   position: absolute;
-  inset: -22%;
+  inset: -10%;
   background:
     radial-gradient(ellipse at 65% 24%, var(--home-paper), transparent 48%),
     radial-gradient(ellipse at 24% 34%, color-mix(in srgb, var(--accent) 58%, var(--home-paper)), transparent 56%),
@@ -50,25 +50,28 @@ body:has(.glass-shell) .home-scene { display: block; }
 .home-scene[data-page="calendar"] { --scene-x: 6%; --scene-y: 6%; --scene-angle: 4deg; }
 .home-scene[data-page="plans"] { --scene-x: -7%; --scene-y: -4%; --scene-angle: 3deg; }
 .home-scene[data-page="profile"] { --scene-x: 3%; --scene-y: -6%; --scene-angle: -5deg; }
-.home-field canvas {
+.home-field canvas,
+.sakuga-bg-motifs {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+.sakuga-bg-motifs {
+  z-index: 1;
 }
 .home-field::after {
   content: '';
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(ellipse 74% 46% at 25% 21%, transparent 76%, #f2f4f670 82%, #f2f4f6b5 83%, #49648120 86%, transparent 91%),
-    radial-gradient(ellipse 56% 54% at 81% 76%, transparent 75%, #49648126 82%, #f2f4f697 86%, transparent 93%);
+  pointer-events: none;
 }
 .home-scene::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(170deg, #f2f4f638, transparent 40%, #f2f4f660);
+  pointer-events: none;
 }
 
 .glass-shell { position: relative; min-height: 100svh; color: var(--home-carbon); }

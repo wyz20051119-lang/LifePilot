@@ -2,6 +2,10 @@ import { todayPage, calendarPage, dayKey, shiftDay, weekStartFor, taskMatchesSta
 import { showAuthFluid } from './auth-fluid.js';
 import { showHomeScene } from './home-scene.js';
 import { installCardSpotlight, installPrioritySorting, playMotion, readWorkspaceSettings, revealTheme, saveWorkspaceSettings, transitionAccess, updateDock } from './workspace-motion.js';
+import { installSakugaVfx, sakugaStage } from './sakuga-vfx.js';
+import { installSakugaMotionSuite, refreshSakugaMotionDom, animatePriorityBrickExit } from './sakuga-motion.js';
+import { createWebCopilot } from './sakuga-copilot.js';
+import { createWebAssistant } from './sakuga-assistant.js';
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#delete-dialog');
 const unsavedDialog = document.querySelector('#unsaved-dialog');
@@ -24,6 +28,10 @@ installPrioritySorting(order => {
   saveWorkspaceSettings(state.settings);
 });
 installCardSpotlight();
+installSakugaVfx();
+installSakugaMotionSuite();
+let copilot;
+let assistant;
 
 const paths = {
   today: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
@@ -46,7 +54,12 @@ const paths = {
   logout: '<path d="M10 4H5v16h5m5-12 4 4-4 4m-7-4h11"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>',
   link: '<path d="m10 13 4-4m-5 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m0 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1"/>',
-  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 15-5-5-6 6-2-2-5 5"/>'
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 15-5-5-6 6-2-2-5 5"/>',
+  insights: '<path d="M4.5 18.8h15M6.2 14.5l4-4.1 3.4 3 4.9-6.2M15.2 7.2h3.3v3.3"/>',
+  bolt: '<path d="M13.2 3.8 6.2 13h5.6l-1 7.2 7-9.2h-5.6Z"/>',
+  mic: '<rect x="9" y="4.2" width="6" height="10.2" rx="3"/><path d="M6.5 11.2a5.5 5.5 0 0 0 11 0M12 17v3.2M9.2 20.2h5.6"/>',
+  focus: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.6"/>',
+  scan: '<path d="M4.5 8.5V6.5a2 2 0 0 1 2-2h2M15.5 4.5h2a2 2 0 0 1 2 2v2M19.5 15.5v2a2 2 0 0 1-2 2h-2M8.5 19.5h-2a2 2 0 0 1-2-2v-2M7.5 12h9"/>'
 };
 const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 const openTimelineDate = installTimelineDatePicker(timelineDateDialog, icon, day => {
@@ -120,7 +133,7 @@ function syncAuthMotion() {
 reducedMotion.addEventListener('change', syncAuthMotion);
 
 let noticeTimer;
-const noticeLifetime = 3000;
+const noticeLifetime = 1600;
 const noticeExitDuration = 360;
 function setNotice(message, { persistent = false } = {}) {
   clearTimeout(noticeTimer);
@@ -357,9 +370,18 @@ function updateTask(task) {
 
 function navigation() {
   const items = [['today', '今日总览', 'today'], ['inbox', '信息收集箱', 'inbox'], ['tasks', '我的任务', 'tasks'], ['calendar', '周日历', 'calendar'], ['plans', '生活计划', 'clock']];
-  return `<nav class="home-dock" aria-label="主要导航"><span class="home-dock-selection" aria-hidden="true" hidden></span>${items.map(([page, label, name]) =>
+  const tools = [
+    ['open-insights', '每日复盘', 'insights'],
+    ['open-disruption', '突发重排', 'bolt'],
+    ['open-voice', '语音助手', 'mic'],
+    ['open-focus', '沉浸专注', 'focus'],
+    ['open-timetable', '拍课表', 'scan']
+  ];
+  return `<div class="sakuga-unified-sidebar"><nav class="home-dock" aria-label="主要导航"><span class="home-dock-selection" aria-hidden="true" hidden></span>${items.map(([page, label, name]) =>
     `<button type="button" class="home-dock-item" data-action="nav" data-page="${page}" aria-label="${label}"><span class="home-dock-glyph">${icon(name, 21)}</span><span class="home-dock-label" aria-hidden="true">${label}</span></button>`
-  ).join('')}</nav>`;
+  ).join('')}</nav><span class="sakuga-sidebar-divider" aria-hidden="true"></span><div class="sakuga-tools-group" role="group" aria-label="AI 快捷工具">${tools.map(([act, label, name]) =>
+    `<button type="button" class="sakuga-tool-btn" data-action="${act}" aria-label="${label}"><span class="home-dock-glyph">${icon(name, 21)}</span><span class="sakuga-tool-tip" aria-hidden="true">${label}</span></button>`
+  ).join('')}</div></div>`;
 }
 
 function workspaceFooter() {
@@ -374,27 +396,24 @@ function heading(title, subtitle, action = '') {
 }
 
 function guide() {
-  return `<div class="rail-section"><h2>从碎片，到事务</h2><p class="rail-description">一条信息，经过你的确认才落定。</p>
-    <ol class="steps">${[['收下生活信息', '粘贴聊天、通知里的文字'], ['整理候选任务', '识别事项，保留原始依据'], ['由你修改确认', '补全细节，决定要不要做'], ['进入生活任务', '随时查看、修改与完成']].map(([title, text], i) => `<li><span class="step-number">${i + 1}</span><div><strong>${title}</strong><p>${text}</p></div></li>`).join('')}</ol>
+  // #1-172 Searching Orb + #1-249 Action Node Cards with fanned-out colorful action pills
+  return `<div class="rail-section">
+    <div class="sakuga-rail-head">
+      <div><h2>从碎片，到事务</h2><p class="rail-description">悬停或轻触步骤卡，扇形滑出快捷动作。</p></div>
+      <canvas class="sakuga-orb-canvas" data-sakuga-orb="searching" aria-hidden="true"></canvas>
+    </div>
+    <div class="sakuga-node-list">
+      <article class="sakuga-node-card"><span class="sakuga-node-num c1">01</span><div class="sakuga-node-copy"><strong>收下生活信息</strong><p>粘贴聊天、语音随口说或上传截图</p></div><div class="sakuga-node-acts"><button type="button" class="sakuga-node-act pink" data-action="example">示例</button><button type="button" class="sakuga-node-act sky" data-action="open-voice">语音</button></div></article>
+      <article class="sakuga-node-card"><span class="sakuga-node-num c2">02</span><div class="sakuga-node-copy"><strong>整理候选任务</strong><p>AI + 本地 OCR 提取事项，保留原始依据</p></div><div class="sakuga-node-acts"><button type="button" class="sakuga-node-act" data-action="pick-image">截图</button></div></article>
+      <article class="sakuga-node-card"><span class="sakuga-node-num c3">03</span><div class="sakuga-node-copy"><strong>由你修改确认</strong><p>补全细节与追问，决定要不要落单</p></div><div class="sakuga-node-acts"><button type="button" class="sakuga-node-act mint" data-action="nav" data-page="tasks">任务</button></div></article>
+      <article class="sakuga-node-card"><span class="sakuga-node-num c4">04</span><div class="sakuga-node-copy"><strong>进入时空排程</strong><p>顺路连办、避开作息，一键确认计划</p></div><div class="sakuga-node-acts"><button type="button" class="sakuga-node-act sky" data-action="nav" data-page="plans">排程</button><button type="button" class="sakuga-node-act pink" data-action="open-disruption">突发</button></div></article>
+    </div>
   </div>`;
-}
-
-function trustNote() {
-  const aiActive = Boolean(state.health?.llm_configured);
-  const ocrActive = Boolean(state.health?.ocr_available);
-  const desc = aiActive && ocrActive
-    ? '当前已启用本地中文 OCR 识图 + 大模型结构化抽取与原文证据锚定核验，并结合夜间作息、场馆开放时段与同地点顺路连办排程。'
-    : aiActive
-      ? '当前已启用大模型解析与原文证据锚定核验，并结合夜间作息、场馆开放时段与同地点顺路连办排程。'
-      : ocrActive
-        ? '当前使用本地中文 OCR 识图 + 确定性规则引擎与时空顺路排程；在服务端配置 LLM_API_KEY 后即可开启大模型语义抽取。'
-        : '当前使用离线确定性规则引擎与时空顺路排程；在服务端配置 LLM_API_KEY 后即可开启大模型语义抽取。';
-  return `<details class="quiet-note expandable-text"><summary>${icon('shield', 18)}决定权，始终在你</summary><div><p>未确认的信息不会进入正式任务。不确定的时间、地点和耗时，会留给你补充。</p><p>${desc}</p></div></details>`;
 }
 
 function rail() {
   return `<aside class="right-rail" aria-label="使用提示与最近来源">${guide()}<div><div class="recent-heading"><h2>最近收集</h2><button class="text-button" type="button" data-action="nav" data-page="inbox" aria-label="查看全部来源" ${disabled()}>${icon('arrow', 16)}</button></div>
-    ${state.sources.length ? `<div class="recent-stack" aria-label="最近收集的来源">${state.sources.slice(0, 3).map(source => `<button type="button" class="recent-source" data-action="source" data-id="${source.id}" aria-label="查看来源：${esc(source.text.slice(0, 30))}" ${disabled()}><span>${esc(source.text)}</span><small>${esc(date(source.created_at))}</small></button>`).join('')}</div>` : '<p class="rail-description">主动提供的生活信息，会保存在收集箱里。</p>'}</div>${trustNote()}</aside>`;
+    ${state.sources.length ? `<div class="recent-stack" aria-label="最近收集的来源">${state.sources.slice(0, 3).map(source => `<button type="button" class="recent-source" data-action="source" data-id="${source.id}" aria-label="查看来源：${esc(source.text.slice(0, 30))}" ${disabled()}><span>${esc(source.text)}</span><small>${esc(date(source.created_at))}</small></button>`).join('')}</div>` : '<p class="rail-description">主动提供的生活信息，会保存在收集箱里。</p>'}</div></aside>`;
 }
 
 function empty(title, message, action = '') {
@@ -415,9 +434,14 @@ function tasksList(now = new Date()) {
 
 function taskPage() {
   const now = new Date();
+  const doneCount = state.tasks.filter(t => t.status === 'done').length;
+  const totalCount = state.tasks.length;
+  const doneRatio = totalCount ? doneCount / totalCount : 0;
   return `${heading('我的任务', '留出精力享受生活，把琐事在这里安放。', `<button type="button" class="button" data-action="new" ${disabled()}>${icon('plus')}新增事务</button>`)}
     <div class="content-grid"><div class="content-main"><div class="task-toolbar"><div class="filters" aria-label="任务状态筛选">${[['all', '全部'], ['pending', '未完成'], ['todo', '待办'], ['postponed', '延期'], ['overdue', '逾期'], ['done', '已完成']].map(([value, label]) => `<button type="button" class="filter ${state.filter === value ? 'active' : ''}" data-action="filter" data-filter="${value}" aria-pressed="${state.filter === value}" ${disabled()}>${label}<span>${state.tasks.filter(t => taskMatchesStatus(t, value, now)).length}</span></button>`).join('')}</div><label class="search-box">${icon('search', 16)}<input type="search" name="search" autocomplete="off" aria-label="搜索任务" placeholder="名称、地点、标签或备注…" id="task-search" value="${esc(state.search)}" ${disabled()}></label></div>
-    <div class="task-view-toolbar"><div class="view-switch"><button data-action="task-view" data-view="list" aria-label="列表视图" aria-pressed="${state.taskView === 'list'}" ${disabled()}>列表</button><button data-action="task-view" data-view="board" aria-label="看板视图" aria-pressed="${state.taskView === 'board'}" ${disabled()}>看板</button></div><select class="field-input tag-select" id="tag-filter" aria-label="筛选标签" ${disabled()}><option value="">全部标签</option>${[...new Set(state.tasks.flatMap(t => t.tags || []))].map(tag => `<option ${state.tagFilter === tag ? 'selected' : ''} value="${esc(tag)}">${esc(tag)}</option>`).join('')}</select><button class="text-button" data-action="quick-add" ${disabled()}>${icon('plus', 16)}直接建任务</button></div><div id="task-results">${tasksList(now)}</div><p class="list-footer">${icon('shield', 14)}只收录你确认过的任务，原始信息始终可追溯。</p></div>${rail()}</div>`;
+    <div class="task-view-toolbar"><div class="view-switch"><button data-action="task-view" data-view="list" aria-label="列表视图" aria-pressed="${state.taskView === 'list'}" ${disabled()}>列表</button><button data-action="task-view" data-view="board" aria-label="看板视图" aria-pressed="${state.taskView === 'board'}" ${disabled()}>看板</button></div><select class="field-input tag-select" id="tag-filter" aria-label="筛选标签" ${disabled()}><option value="">全部标签</option>${[...new Set(state.tasks.flatMap(t => t.tags || []))].map(tag => `<option ${state.tagFilter === tag ? 'selected' : ''} value="${esc(tag)}">${esc(tag)}</option>`).join('')}</select><button class="text-button" data-action="quick-add" ${disabled()}>${icon('plus', 16)}直接建任务</button></div>
+    <div class="panel panel-padding sakuga-storm-wrap tasks-storm-panel" data-storm-ratio="${doneRatio}"><div class="sakuga-storm-head"><span>总任务风暴完成度</span><strong>${totalCount ? `${Math.round(doneRatio * 100)}%（${doneCount} / ${totalCount}）` : '待创建'}</strong></div><div class="sakuga-storm-track" role="progressbar" aria-label="总任务风暴完成度" aria-valuemin="0" aria-valuemax="${totalCount}" aria-valuenow="${doneCount}"><span></span></div></div>
+    <div id="task-results">${tasksList(now)}</div><p class="list-footer">${icon('shield', 14)}只收录你确认过的任务，原始信息始终可追溯。</p></div>${rail()}</div>`;
 }
 
 function sourceRow(source) {
@@ -433,7 +457,7 @@ function inboxPage() {
       : state.health?.llm_configured
         ? '当前大模型仅支持文本，提交后可对照截图核对录入（可配置 LLM_VISION_MODEL 开启识图）'
         : '当前为离线规则模式，提交后可对照截图核对录入';
-  return `${heading('信息收集箱', '先收下零散的文字或通知截图，再把它整理成清楚的事。')}<div class="content-grid"><div class="content-main"><form id="source-form" autocomplete="off" class="panel panel-padding composer"><div class="composer-heading">${icon('inbox', 20)}<h2><label for="source-text">生活信息</label></h2></div><textarea class="field-input" id="source-text" name="text" maxlength="10000" placeholder="例如：明天下午五点前去图书馆还书，周五之前取快递。也可直接 Ctrl+V 粘贴聊天或取件码截图。" ${disabled()}>${esc(state.draft)}</textarea>${state.draftImage ? `<div class="image-attachment"><img src="${state.draftImage.previewUrl}" alt="待识别截图预览"><div class="image-attachment-meta"><strong>${esc(state.draftImage.name)}</strong><small>${imgHint}</small></div><button type="button" class="text-button danger-text" data-action="clear-image" ${disabled()}>移除截图</button></div>` : ''}<div class="composer-bottom"><div class="composer-help"><span id="draft-counter">${state.draft.length} / 10000</span><input type="file" id="source-image-input" accept="image/png,image/jpeg,image/webp" hidden><button class="text-button" type="button" data-action="pick-image" ${disabled()}>${icon('image', 15)}上传截图</button><button class="text-button" type="button" data-action="example" ${disabled()}>试填一条示例</button></div><button type="submit" class="button" ${disabled()}>提取候选任务${icon('arrow', 16)}</button></div></form>
+  return `${heading('信息收集箱', '先收下零散的文字或通知截图，再把它整理成清楚的事。')}<canvas class="sakuga-marquee-canvas" data-sakuga-marquee data-items="脑子说记住了，其实是骗你的|群消息 99+？直接糊进来让 AI 帮你翻|取件码截图丢过来，告别驿站原地翻相册|快递、还书、打印一趟顺路打包带走|突发加课别慌，一键救场保住睡眠|先丢收集箱，待办落不落单全凭你发落" aria-hidden="true"></canvas><div class="content-grid"><div class="content-main"><form id="source-form" autocomplete="off" class="panel panel-padding composer"><div class="composer-heading">${icon('inbox', 20)}<h2><label for="source-text">生活信息</label></h2></div><textarea class="field-input" id="source-text" name="text" maxlength="10000" placeholder="例如：明天下午五点前去图书馆还书，周五之前取快递。也可直接 Ctrl+V 粘贴聊天或取件码截图。" ${disabled()}>${esc(state.draft)}</textarea>${state.draftImage ? `<div class="image-attachment"><img src="${state.draftImage.previewUrl}" alt="待识别截图预览"><div class="image-attachment-meta"><strong>${esc(state.draftImage.name)}</strong><small>${imgHint}</small></div><button type="button" class="text-button danger-text" data-action="clear-image" ${disabled()}>移除截图</button></div>` : ''}<div class="composer-bottom"><div class="composer-help"><span id="draft-counter">${state.draft.length} / 10000</span><input type="file" id="source-image-input" accept="image/png,image/jpeg,image/webp" hidden><button class="text-button" type="button" data-action="open-voice" ${disabled()}>${icon('mic', 15)}语音说</button><button class="text-button" type="button" data-action="pick-image" ${disabled()}>${icon('image', 15)}上传截图</button><button class="text-button" type="button" data-action="example" ${disabled()}>试填一条示例</button></div><button type="submit" class="button" ${disabled()}>提取候选任务${icon('arrow', 16)}</button></div></form>
     <div class="section-heading"><h2>已收集的信息</h2><small>${state.sources.length} 条来源</small></div><div class="panel">${state.sources.length ? state.sources.map(sourceRow).join('') : empty('收集箱还是空的', '粘贴聊天、通知文字或上传截图。这里不会主动读取你的其他应用。')}</div></div>${rail()}</div>`;
 }
 
@@ -441,8 +465,8 @@ function fields(task, prefix, locked = false) {
   const off = key => state.busy || locked || (task.updateTaskId && !(task.updateFields || []).includes(key)) ? 'disabled' : '';
   return `<div class="form-grid"><div class="field full"><label for="${prefix}-title">任务名称</label><input class="field-input" id="${prefix}-title" name="title" value="${esc(task.title)}" required maxlength="200" ${off('title')}></div>
     <div class="field"><label for="${prefix}-location">地点</label><input class="field-input" id="${prefix}-location" name="location" value="${esc(task.location || '')}" maxlength="200" placeholder="待补充，可留空" ${off('location')}></div>
-    <div class="field"><label for="${prefix}-deadline">截止时间</label><input class="field-input" type="datetime-local" step="any" id="${prefix}-deadline" name="deadline" value="${esc(task.deadlineLocal ?? localInput(task.deadline))}" data-original="${esc(task.originalDeadline ?? task.deadline ?? '')}" ${off('deadline')}><small>设备本地时间 · ${esc(timezone)}</small></div>
-    <div class="field"><label for="${prefix}-duration">预计耗时（分钟）</label><input class="field-input" type="number" id="${prefix}-duration" name="duration_minutes" min="1" max="1440" step="1" value="${esc(task.duration_minutes ?? '')}" placeholder="1–1440，可留空" ${off('duration_minutes')}></div>
+    <div class="field"><label for="${prefix}-deadline">截止时间</label><input class="field-input" type="datetime-local" step="any" id="${prefix}-deadline" name="deadline" value="${esc(task.deadlineLocal ?? localInput(task.deadline))}" data-original="${esc(task.originalDeadline ?? task.deadline ?? '')}" ${off('deadline')}><div class="sakuga-ruler-box" data-sakuga-ruler-for="${prefix}-deadline"></div><small>设备本地时间 · ${esc(timezone)}</small></div>
+    <div class="field"><label for="${prefix}-duration">预计耗时（分钟）</label><input class="field-input" type="number" id="${prefix}-duration" name="duration_minutes" min="1" max="1440" step="1" value="${esc(task.duration_minutes ?? '')}" placeholder="1–1440，可留空" ${off('duration_minutes')}><div class="sakuga-scrub-box" data-sakuga-scrub-for="${prefix}-duration" data-min="5" data-max="240" data-step="5"></div></div>
     <div class="field"><label for="${prefix}-priority">优先级</label><select class="field-input" id="${prefix}-priority" name="priority" ${off('priority')}>${[['normal', '普通'], ['high', '高'], ['low', '低']].map(([value, name]) => `<option value="${value}" ${task.priority === value ? 'selected' : ''}>${name}</option>`).join('')}</select></div><div class="field full"><label for="${prefix}-tags">标签</label><input class="field-input" id="${prefix}-tags" name="tags" value="${esc(task.tagsLocal ?? (task.tags || []).join(', '))}" placeholder="例如：生活, 学习（最多5个，每个20字）" ${off('tags')}></div><div class="field full"><label for="${prefix}-notes">备注</label><textarea class="field-input" id="${prefix}-notes" name="notes" rows="3" maxlength="4000" placeholder="把需要带的物品、准备步骤或其他细节留在这里。" ${off('notes')}>${esc(task.notes || '')}</textarea></div></div>`;
 }
 
@@ -480,7 +504,7 @@ function reviewPage() {
       ${fields(draft, `candidate-${index}`, locked)}
       ${!locked ? `<div data-update-preview>${updatePreview(draft)}</div>` : ''}
       <div class="form-footer"><small class="muted">${locked ? '修改已保存的内容，请前往我的任务。' : '不确定的字段可以留空；缺少耗时的任务暂不能排程。'}</small>${locked ? `<button class="button secondary" type="button" data-action="nav" data-page="tasks" ${disabled()}>前往我的任务${icon('arrow', 15)}</button>` : `<button class="button" type="submit" ${disabled()}>${icon('check', 16)}${draft.updateTaskId ? '更新所选任务' : '确认并保存'}</button>`}</div></form>`;
-  }).join('') : `<div class="panel">${empty('没有提取到候选任务', '请在收集箱中提供包含具体事项的文字或清晰截图。')}</div>`}</div><aside class="right-rail">${originalPanel(source)}${trustNote()}</aside></div>`;
+  }).join('') : `<div class="panel">${empty('没有提取到候选任务', '请在收集箱中提供包含具体事项的文字或清晰截图。')}</div>`}</div><aside class="right-rail">${originalPanel(source)}</aside></div>`;
 }
 
 const fieldLabels = { title: '任务名称', deadline: '截止时间', location: '地点', duration_minutes: '预计耗时', priority: '优先级', tags: '标签', notes: '备注', status: '状态' };
@@ -523,8 +547,16 @@ function detailPage() {
   const task = state.tasks.find(task => task.id === state.taskId);
   if (!task) { state.page = 'tasks'; return taskPage(); }
   const source = state.sources.find(source => source.id === task.source_id);
+  const subtasks = task.subtasks || [];
+  const subDone = subtasks.filter(s => s.done).length;
+  const subRatio = subtasks.length ? subDone / subtasks.length : 0;
   return `<button type="button" class="text-button back-button" data-action="nav" data-page="tasks" ${disabled()}>${icon('back', 16)}返回我的任务</button>${heading(task.title, '你的安排，随时都可以调整。')}<div class="content-grid"><div class="content-main"><div class="panel panel-padding"><h2>任务详情</h2><div class="detail-status"><span class="tag ${task.status === 'done' ? 'success' : task.status === 'postponed' ? 'warning' : ''}">${statusLabel(task.status)}</span><span class="muted">来自你主动提供的生活信息</span></div><form id="task-form" autocomplete="off">${fields(state.taskDraft || task, 'task')}<div class="form-footer"><small class="muted">保存不会改变原始来源和证据。</small><button class="button" type="submit" ${disabled()}>保存修改</button></div></form>
-    <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><p class="rail-description">延期仅记录状态，当前版本不会自动修改时间或重新排程。</p><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>${updateHistory()}</div><aside class="right-rail">${originalPanel(source, task.evidence)}<div class="quiet-note"><h3>这项任务的依据</h3><p>${esc(task.evidence)}</p></div>${trustNote()}</aside></div>`;
+    <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="button secondary" type="button" data-action="start-focus-task" data-id="${task.id}" ${disabled()}>${icon('focus', 15)}开始专注</button><button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><p class="rail-description">延期仅记录状态，当前版本不会自动修改时间或重新排程。</p><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>
+    <section class="panel panel-padding planning-section">
+      <div class="section-heading"><div><h2>微步骤拆解清单</h2><small>${subtasks.length ? `已完成 ${subDone} / ${subtasks.length} 步` : '大任务拆成 3–5 个低阻力小步骤，专注计时中同步勾选'}</small></div><button type="button" class="button secondary" data-action="breakdown-task" data-id="${task.id}" ${disabled()}>${subtasks.length ? '重新拆解' : '✦ AI 拆解步骤'}</button></div>
+      ${subtasks.length ? `<div class="sakuga-storm-wrap" data-storm-ratio="${subRatio}"><div class="sakuga-storm-track"><span></span></div></div><div class="sakuga-subtask-list">${subtasks.map(st => `<label class="sakuga-subtask-row"><input type="checkbox" data-subtask-task="${esc(task.id)}" data-subtask-id="${esc(st.id)}" ${st.done ? 'checked' : ''} ${disabled()}><span class="${st.done ? 'done' : ''}">${esc(st.title)}</span><small>${st.minutes || 15} 分钟</small></label>`).join('')}</div>` : ''}
+    </section>
+    ${updateHistory()}</div><aside class="right-rail">${originalPanel(source, task.evidence)}<div class="quiet-note"><h3>这项任务的依据</h3><p>${esc(task.evidence)}</p></div></aside></div>`;
 }
 
 function avatar() {
@@ -558,6 +590,7 @@ function accessPage(feedback) {
       </button>
     </form>
     ${state.initialized === false ? `<div class="auth-note"><button type="button" class="text-button" data-action="switch-setup" ${disabled()}>${setup ? '返回登录' : '首次设置账号'}</button></div>` : ''}
+    <canvas class="sakuga-marquee-canvas" data-sakuga-marquee data-items="LIFE PILOT · 拾序|专治“等会儿就做”和“我刚才要干嘛来着”|随口吐槽一句，待办自动排队站好|拍张课表照片，一学期日程原地起飞|计划赶不上变化？一键重排稳住局面" aria-hidden="true"></canvas>
   </section></div>`;
 }
 
@@ -595,12 +628,142 @@ function profilePage() {
     </div>`;
 }
 
+const quickTemplates = [
+  { id: 'parcel', label: '拿快递', tone: 'gold', title: '去菜鸟驿站拿快递', location: '菜鸟驿站', duration: 15, priority: 'normal', tags: ['跑腿', '生活'], notes: '提前截好取件码，顺路带回宿舍。' },
+  { id: 'library', label: '图书馆还书', tone: 'sky', title: '去图书馆还书', location: '图书馆', duration: 20, priority: 'normal', tags: ['学习', '跑腿'], notes: '顺便查看有没有快到期的借阅。' },
+  { id: 'study', label: '实验/作业', tone: 'pink', title: '完成实验报告与作业', location: '图书馆自习区', duration: 60, priority: 'high', tags: ['学习', '项目'], notes: '先列提纲再补数据图表与结论。' },
+  { id: 'print', label: '打印资料', tone: 'mint', title: '打印讲义与报名材料', location: '打印店', duration: 15, priority: 'normal', tags: ['跑腿', '学习'], notes: '先导出 PDF，防止格式错位。' },
+  { id: 'review', label: '整理复盘', tone: 'lavender', title: '整理本周日程与手帐', location: '宿舍', duration: 30, priority: 'low', tags: ['生活', '整理'], notes: '清点未完成事项并标出下周重点。' }
+];
+
+function quickDeadlinePresetValue(kind) {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  if (kind === 'today18') d.setHours(18, 0, 0, 0);
+  else if (kind === 'today21') d.setHours(21, 0, 0, 0);
+  else if (kind === 'tomorrow10') { d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); }
+  else if (kind === 'tomorrow18') { d.setDate(d.getDate() + 1); d.setHours(18, 0, 0, 0); }
+  else if (kind === 'weekend') {
+    const add = (6 - d.getDay() + 7) % 7 || 7;
+    d.setDate(d.getDate() + add);
+    d.setHours(18, 0, 0, 0);
+  } else return '';
+  return localInput(d.toISOString());
+}
+
+function quickFormMarkup(draft) {
+  const tagsList = (draft.tagsLocal ?? (draft.tags || []).join(', ')).split(/[,，]/).map(s => s.trim()).filter(Boolean);
+  const tagSet = new Set(tagsList);
+  const locPresets = [...new Set([...state.tasks.map(t => t.location).filter(Boolean), '图书馆', '菜鸟驿站', '教学楼', '宿舍', '打印店'])].slice(0, 6);
+  const tagPresets = [...new Set([...state.tasks.flatMap(t => t.tags || []), '学习', '生活', '跑腿', '项目', '健康', '整理'])].slice(0, 8);
+  const curDur = Number(draft.duration_minutes) || 0;
+  const curPri = draft.priority || 'normal';
+  const curLoc = (draft.location || '').trim();
+  const dlVal = draft.deadlineLocal ?? localInput(draft.deadline);
+  const priCards = [
+    { value: 'low', title: '低 · 缓缓来', sub: '有空顺手做', tone: 'mint' },
+    { value: 'normal', title: '普通 · 正常排', sub: '按节奏推进', tone: 'lavender' },
+    { value: 'high', title: '高 · 立刻冲', sub: '置顶优先队列', tone: 'pink' }
+  ];
+  return `<form id="quick-form" autocomplete="off">
+    <div class="quick-hero">
+      <div class="quick-hero-copy">
+        <div class="quick-hero-eyebrow"><span class="quick-badge">QUICK CAPTURE</span><span class="quick-sub-pill">原文自动可追溯</span></div>
+        <h2 id="quick-dialog-title">快速新增任务</h2>
+        <p class="quick-hero-desc">一键套模板、点选标签或拨动刻度尺，3 秒把脑子里的念头落地成正式任务。</p>
+      </div>
+      <div class="quick-hero-actions">
+        <button type="button" class="quick-voice-chip" data-action="quick-to-voice" ${disabled()}>${icon('mic', 14)}<span>语音填单</span></button>
+        <button type="button" class="icon-button" data-action="close-quick" aria-label="关闭快速新增" ${disabled()}>${icon('close')}</button>
+      </div>
+    </div>
+    <div class="quick-body">
+      ${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}
+      <section class="quick-strip-card" aria-label="快捷场景模板">
+        <div class="quick-section-head"><span>场景模板 · 一键预填</span><button type="button" class="text-button quick-clear-btn" data-action="quick-clear" ${disabled()}>清空重填</button></div>
+        <div class="quick-chip-row">${quickTemplates.map(tpl => `<button type="button" class="quick-tpl-chip ${tpl.tone}" data-action="quick-template" data-template="${tpl.id}" ${disabled()}>${esc(tpl.label)}</button>`).join('')}</div>
+      </section>
+      <section class="quick-card">
+        <div class="field full"><label for="quick-title">任务名称</label><input class="field-input quick-title-input" id="quick-title" name="title" value="${esc(draft.title || '')}" required maxlength="200" placeholder="想干什么直接写，比如：去图书馆还书并顺路拿快递" ${disabled()}></div>
+        <div class="quick-priority-block">
+          <div class="quick-pri-head">
+            <label for="quick-priority">优先级</label>
+            <select class="field-input quick-pri-select" id="quick-priority" name="priority" ${disabled()}>${[['normal', '普通'], ['high', '高'], ['low', '低']].map(([value, name]) => `<option value="${value}" ${curPri === value ? 'selected' : ''}>${name}</option>`).join('')}</select>
+          </div>
+          <div class="quick-pri-grid">${priCards.map(card => `<button type="button" class="quick-pri-card ${card.tone} ${curPri === card.value ? 'is-active' : ''}" data-action="quick-priority" data-priority="${card.value}" aria-pressed="${curPri === card.value}" ${disabled()}><strong>${card.title}</strong><small>${card.sub}</small></button>`).join('')}</div>
+        </div>
+      </section>
+      <div class="quick-duo">
+        <section class="quick-card">
+          <div class="field"><label for="quick-deadline">截止时间</label>
+            <div class="quick-mini-chips">${[['today18', '今天 18:00'], ['today21', '今晚 21:00'], ['tomorrow10', '明早 10:00'], ['tomorrow18', '明晚 18:00'], ['weekend', '本周末'], ['clear', '清空']].map(([k, lbl]) => `<button type="button" class="quick-mini-chip" data-action="quick-deadline-preset" data-preset="${k}" ${disabled()}>${lbl}</button>`).join('')}</div>
+            <input class="field-input" type="datetime-local" step="any" id="quick-deadline" name="deadline" value="${esc(dlVal)}" data-original="${esc(draft.originalDeadline ?? draft.deadline ?? '')}" ${disabled()}>
+            <div class="sakuga-ruler-box" data-sakuga-ruler-for="quick-deadline"></div>
+            <small>设备本地时间 · ${esc(timezone)}</small>
+          </div>
+        </section>
+        <section class="quick-card">
+          <div class="field"><label for="quick-duration">预计耗时（分钟）</label>
+            <div class="quick-mini-chips">${[15, 30, 45, 60, 90, 120].map(m => `<button type="button" class="quick-mini-chip ${curDur === m ? 'is-active' : ''}" data-action="quick-duration-preset" data-minutes="${m}" ${disabled()}>${m}分</button>`).join('')}</div>
+            <input class="field-input" type="number" id="quick-duration" name="duration_minutes" min="1" max="1440" step="1" value="${esc(draft.duration_minutes ?? '')}" placeholder="1–1440，可留空" ${disabled()}>
+            <div class="sakuga-scrub-box" data-sakuga-scrub-for="quick-duration" data-min="5" data-max="240" data-step="5"></div>
+          </div>
+        </section>
+      </div>
+      <section class="quick-card quick-meta-grid">
+        <div class="field"><label for="quick-location">地点</label>
+          <input class="field-input" id="quick-location" name="location" value="${esc(draft.location || '')}" maxlength="200" placeholder="填写后可自动同地点顺路连办" ${disabled()}>
+          <div class="quick-mini-chips">${locPresets.map(loc => `<button type="button" class="quick-mini-chip ${curLoc === loc ? 'is-active' : ''}" data-action="quick-location-preset" data-location="${esc(loc)}" ${disabled()}>${esc(loc)}</button>`).join('')}</div>
+        </div>
+        <div class="field"><label for="quick-tags">标签</label>
+          <input class="field-input" id="quick-tags" name="tags" value="${esc(draft.tagsLocal ?? (draft.tags || []).join(', '))}" placeholder="例如：生活, 学习（最多5个）" ${disabled()}>
+          <div class="quick-mini-chips">${tagPresets.map(tag => `<button type="button" class="quick-mini-chip tag-chip ${tagSet.has(tag) ? 'is-active' : ''}" data-action="quick-tag-toggle" data-tag="${esc(tag)}" aria-pressed="${tagSet.has(tag)}" ${disabled()}>${tagSet.has(tag) ? '✓ ' : '+ '}${esc(tag)}</button>`).join('')}</div>
+        </div>
+        <div class="field full"><label for="quick-notes">备注</label><textarea class="field-input" id="quick-notes" name="notes" rows="2" maxlength="4000" placeholder="把需要带的物品、准备步骤或其他细节留在这里。" ${disabled()}>${esc(draft.notes || '')}</textarea></div>
+      </section>
+    </div>
+    <div class="editor-footer quick-footer">
+      <label class="quick-focus-opt"><input type="checkbox" name="start_focus_after" ${draft.startFocusAfter ? 'checked' : ''} ${disabled()}><span>保存后立即开启专注</span></label>
+      <div class="quick-footer-btns">
+        <button type="button" class="button secondary" data-action="close-quick" ${disabled()}>取消</button>
+        <button class="button" ${disabled()}>${state.busy ? '正在保存…' : '保存任务'}</button>
+      </div>
+    </div>
+  </form>`;
+}
+
+function syncQuickChipStates(form) {
+  if (!form || form.id !== 'quick-form') return;
+  const pri = form.elements.priority?.value || 'normal';
+  form.querySelectorAll('[data-action="quick-priority"]').forEach(btn => {
+    const active = btn.dataset.priority === pri;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const dur = Number(form.elements.duration_minutes?.value) || 0;
+  form.querySelectorAll('[data-action="quick-duration-preset"]').forEach(btn => {
+    btn.classList.toggle('is-active', Number(btn.dataset.minutes) === dur);
+  });
+  const loc = (form.elements.location?.value || '').trim();
+  form.querySelectorAll('[data-action="quick-location-preset"]').forEach(btn => {
+    btn.classList.toggle('is-active', btn.dataset.location === loc);
+  });
+  const tags = new Set((form.elements.tags?.value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean));
+  form.querySelectorAll('[data-action="quick-tag-toggle"]').forEach(btn => {
+    const active = tags.has(btn.dataset.tag);
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.textContent = `${active ? '✓ ' : '+ '}${btn.dataset.tag}`;
+  });
+}
+
 function renderEditors() {
-  if (quickDialog.open) quickDialog.innerHTML = `<form id="quick-form" autocomplete="off"><div class="editor-heading"><div><h2 id="quick-dialog-title">快速新增任务</h2></div><button type="button" class="icon-button" data-action="close-quick" aria-label="关闭快速新增" ${disabled()}>${icon('close')}</button></div><p class="editor-help">已经想清楚的事，直接记下来。保存后成为正式任务，原文仍可追溯。</p>${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}${fields(state.quickDraft, 'quick')}<div class="editor-footer"><button type="button" class="button secondary" data-action="close-quick" ${disabled()}>取消</button><button class="button" ${disabled()}>${state.busy ? '正在保存…' : '保存任务'}</button></div></form>`;
+  if (quickDialog.open) quickDialog.innerHTML = quickFormMarkup(state.quickDraft || {});
   if (eventDialog.open && state.modalEvent) {
     const { id, draft } = state.modalEvent;
-    eventDialog.innerHTML = `<form id="event-modal-form" autocomplete="off"><div class="editor-heading"><div><h2 id="event-modal-title">${id ? '编辑固定日程' : '添加固定日程'}</h2></div><button type="button" class="icon-button" data-action="close-event-modal" aria-label="关闭日程编辑" ${disabled()}>${icon('close')}</button></div><p class="editor-help">为课程、约定或重要时刻，留出一段不可移动的时间。</p>${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}<div class="form-grid"><div class="field full"><label for="modal-event-name">日程名称</label><input id="modal-event-name" class="field-input" name="title" maxlength="200" value="${esc(draft.title || '')}" required ${disabled()}></div>${[['start_at', '日程开始'], ['end_at', '日程结束']].map(([key, label]) => `<div class="field"><label for="modal-${key}">${label}</label><input class="field-input" id="modal-${key}" name="${key}" type="datetime-local" step="any" value="${esc(draft[key])}" required ${disabled()}></div>`).join('')}</div><div class="editor-footer"><button type="button" class="button secondary" data-action="close-event-modal" ${disabled()}>取消</button><button class="button" ${disabled()}>保存日程</button></div></form>`;
+    eventDialog.innerHTML = `<form id="event-modal-form" autocomplete="off"><div class="editor-heading"><div><h2 id="event-modal-title">${id ? '编辑固定日程' : '添加固定日程'}</h2></div><button type="button" class="icon-button" data-action="close-event-modal" aria-label="关闭日程编辑" ${disabled()}>${icon('close')}</button></div><p class="editor-help">为课程、约定或重要时刻，留出一段不可移动的时间。</p>${state.error ? `<p class="error-banner" role="alert" tabindex="-1">${esc(state.error)}</p>` : ''}<div class="form-grid"><div class="field full"><label for="modal-event-name">日程名称</label><input id="modal-event-name" class="field-input" name="title" maxlength="200" value="${esc(draft.title || '')}" required ${disabled()}></div>${[['start_at', '日程开始'], ['end_at', '日程结束']].map(([key, label]) => `<div class="field"><label for="modal-${key}">${label}</label><input class="field-input" id="modal-${key}" name="${key}" type="datetime-local" step="any" value="${esc(draft[key])}" required ${disabled()}><div class="sakuga-ruler-box" data-sakuga-ruler-for="modal-${key}"></div></div>`).join('')}</div><div class="editor-footer"><button type="button" class="button secondary" data-action="close-event-modal" ${disabled()}>取消</button><button class="button" ${disabled()}>保存日程</button></div></form>`;
   }
+  refreshSakugaMotionDom();
 }
 
 function openQuick() {
@@ -620,7 +783,7 @@ function openEvent(id, day = dayKey(new Date())) {
   eventDialog.showModal(); renderEditors(); eventDialog.querySelector('[name="title"]').focus();
 }
 
-const workspaceContext = () => ({ state, esc, icon, disabled, heading, date });
+const workspaceContext = () => ({ state, esc, icon, disabled, heading, date, assistantMarkup: assistant ? assistant.renderPanelMarkup() : '' });
 
 const planDate = value => new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
 const slot = item => item ? `${planDate(item.start_at)} — ${planDate(item.end_at)}` : '无安排';
@@ -633,7 +796,7 @@ function planCard(plan, kind) {
   const labels = { added: '新增安排', moved: '时间调整', removed: '移出安排', unchanged: '保留原安排' };
   return `<section class="panel panel-padding planning-section" data-plan-kind="${kind}">
     <h2>${proposal ? '待确认方案' : '已确认计划'}</h2><p class="plan-hint">${slot(plan)} · 缓冲 ${plan.buffer_minutes} 分钟</p>
-    ${proposal && alternatives.length ? `<div class="plan-options"><h3>选择调整取舍</h3><p>两种规则策略的结果，仅确认当前选中方案，不保证全局最优。</p>${alternatives.map(item => `<button type="button" class="button secondary" data-action="choose-plan" data-id="${plan.id}" data-option="${item.key}" aria-pressed="${selected === item.key}" ${disabled()}>${esc(item.label)}</button>`).join('')}<dl>${alternatives.map(item => `<div><dt>${esc(item.label)}</dt><dd>${metricsText(item.metrics)}</dd></div>`).join('')}</dl></div>` : proposal && plan.base_plan_id ? '<p class="plan-hint">保留原安排与重新安排得到相同的任务时段。</p>' : ''}
+    ${proposal && alternatives.length ? `<div class="plan-options"><h3>选择调整取舍</h3><p>两种规则策略的结果，仅确认当前选中方案，不保证全局最优。</p><canvas class="sakuga-tree-canvas" data-sakuga-tree="${esc(selected)}" aria-hidden="true"></canvas>${alternatives.map(item => `<button type="button" class="button secondary" data-action="choose-plan" data-id="${plan.id}" data-option="${item.key}" aria-pressed="${selected === item.key}" ${disabled()}>${esc(item.label)}</button>`).join('')}<dl>${alternatives.map(item => `<div><dt>${esc(item.label)}</dt><dd>${metricsText(item.metrics)}</dd></div>`).join('')}</dl></div>` : proposal && plan.base_plan_id ? '<p class="plan-hint">保留原安排与重新安排得到相同的任务时段。</p>' : ''}
     ${plan.metrics ? `<p class="plan-metrics" data-plan-metrics>${proposal ? '当前选择' : '确认结果'}：${metricsText(plan.metrics)}${!proposal && plan.selected_option ? ` · ${plan.selected_option === 'rebuild' ? '重新安排' : '保留原安排'}` : ''}</p>` : ''}
     ${plan.is_stale ? '<p class="plan-warning">任务或日程已变化。请重新生成或局部调整后再确认。</p>' : ''}
     ${!plan.items.length ? '<p class="plan-hint">暂无可安排的任务。</p>' : `<ol class="plan-list">${plan.items.map(item => `<li><strong>${esc(item.title)}${item.chained_with_previous ? ` <span class="tag success">顺路连办 · 省 ${item.buffer_saved_minutes || 0} 分钟</span>` : ''}</strong><time>${esc(slot(item))}</time><small>${esc(item.location || '地点待补充')}${item.venue_hours ? ` · 开放 ${esc(item.venue_hours)}` : ''}</small></li>`).join('')}</ol>`}
@@ -653,16 +816,16 @@ function plansPage() {
     const end = new Date(start); end.setHours(21);
     state.planWindow = { start_at: localInput(start), end_at: localInput(end), buffer_minutes: 10, respect_rest_hours: true };
   }
-  const timeField = (name, label, draft, type = 'datetime-local') => `<div class="field"><label for="${label}">${label}</label><input class="field-input" id="${label}" name="${name}" type="${type}" value="${esc(draft[name] ?? '')}" ${type === 'number' ? 'min="0" max="120"' : 'step="any"'} required ${disabled()}></div>`;
-  return `${heading('生活计划', '结合固定日程、场馆开放时段与同地点顺路连办，生成可核对的生活方案。')}<div class="content-grid"><div>
+  const timeField = (name, label, draft, type = 'datetime-local') => `<div class="field"><label for="${label}">${label}</label><input class="field-input" id="${label}" name="${name}" type="${type}" value="${esc(draft[name] ?? '')}" ${type === 'number' ? 'min="0" max="120"' : 'step="any"'} required ${disabled()}>${type === 'datetime-local' ? `<div class="sakuga-ruler-box" data-sakuga-ruler-for="${label}"></div>` : ''}</div>`;
+  return `${heading('生活计划', '结合固定日程、场馆开放时段与同地点顺路连办，生成可核对的生活方案。')}<div class="plans-main">
     ${planCard(state.plans.proposal, 'proposal')}${planCard(state.plans.confirmed, 'confirmed')}
     <section class="panel panel-padding planning-section"><h2>安排时间范围</h2><p class="plan-hint">${esc(timezone)} · 最多 7 天。生成方案后需由你确认，才会替换已确认计划。</p><form id="plan-form"><div class="form-grid">${timeField('start_at', '安排开始', state.planWindow)}${timeField('end_at', '安排结束', state.planWindow)}
     <div class="field"><label for="buffer-slider">缓冲时间滑杆（每 5 分钟）</label><input type="range" id="buffer-slider" min="0" max="120" step="5" value="${esc(state.planWindow.buffer_minutes || 0)}" ${disabled()}></div>
     ${timeField('buffer_minutes', '缓冲分钟', state.planWindow, 'number')}
-    <label class="field full rest-hours-toggle"><input type="checkbox" name="respect_rest_hours" ${state.planWindow.respect_rest_hours !== false ? 'checked' : ''} ${disabled()}> <span>自动避开夜间作息时段（23:00–08:00）</span></label></div><div class="form-footer"><button class="button" ${disabled()}>生成安排方案</button></div></form></section>
+    <label class="field full rest-hours-toggle"><span>自动避开夜间作息时段（23:00–08:00）</span><input type="checkbox" role="switch" name="respect_rest_hours" ${state.planWindow.respect_rest_hours !== false ? 'checked' : ''} ${disabled()}></label></div><div class="form-footer"><button class="button" ${disabled()}>生成安排方案</button></div></form></section>
     <section class="panel panel-padding planning-section"><h2>${state.editEventId ? '修改固定日程' : '添加固定日程'}</h2><p class="plan-hint">课程、会议等不可移动的时间。日程之间不能重叠。</p><form id="event-form"><div class="form-grid"><div class="field full"><label for="event-title">日程名称</label><input id="event-title" class="field-input" name="title" maxlength="200" value="${esc(state.eventDraft.title || '')}" required ${disabled()}></div>${timeField('start_at', '日程开始', state.eventDraft)}${timeField('end_at', '日程结束', state.eventDraft)}</div><div class="form-footer"><button class="button" ${disabled()}>保存固定日程</button>${state.editEventId ? `<button class="text-button" type="button" data-action="cancel-event" ${disabled()}>取消编辑</button>` : ''}</div></form>
     <ul class="plan-list">${state.events.map(e => `<li><strong>${esc(e.title)}</strong><time>${esc(slot(e))}</time><div class="detail-actions"><button class="text-button" data-action="edit-event" data-id="${e.id}" aria-label="编辑日程：${esc(e.title)}" ${disabled()}>编辑</button><button class="text-button danger-text" data-action="delete-event" data-id="${e.id}" aria-label="删除日程：${esc(e.title)}" ${disabled()}>删除</button></div></li>`).join('') || '<li class="plan-hint">还没有固定日程。</li>'}</ul></section>
-    </div><aside class="right-rail">${trustNote()}</aside></div>`;
+    </div>`;
 }
 
 function breadcrumb() {
@@ -678,9 +841,10 @@ function breadcrumb() {
 function render() {
   const focus = focusTarget();
   const priorProgress = root.querySelector('.review-progress')?.dataset;
+  const priorStorm = root.querySelector('.sakuga-storm-wrap')?.dataset.stormRatio;
   const darkTheme = state.connected && state.settings.dark;
   document.documentElement.dataset.workspaceTheme = darkTheme ? 'dark' : 'light';
-  if (themeColorMeta) themeColorMeta.setAttribute('content', darkTheme ? '#101216' : '#F2F4F6');
+  if (themeColorMeta) themeColorMeta.setAttribute('content', darkTheme ? '#12102B' : '#F7F6FC');
   const home = state.connected && state.page === 'today';
   const modeText = state.health?.vision_enabled
     ? 'AI 多模态'
@@ -693,7 +857,7 @@ function render() {
   const feedback = `${state.error ? `<div class="error-banner" role="alert" tabindex="-1">${icon('alert', 18)}<span>${esc(state.error)}</span>${state.connected && state.retry ? '<button type="button" class="text-button" data-action="retry">重试</button>' : ''}</div>` : ''}${state.notice ? `<div class="notice" role="status">${icon('check', 18)}${esc(state.notice)}</div>` : ''}`;
   const content = state.connected ? feedback + ({ today: () => todayPage(workspaceContext()), calendar: () => calendarPage(workspaceContext()), tasks: taskPage, inbox: inboxPage, review: reviewPage, detail: detailPage, plans: plansPage, profile: profilePage }[state.page] || taskPage)() : accessPage(feedback);
   const brand = home || !state.connected ? brandSignature() : '';
-  const workspace = `${brand}<main class="workspace" id="main" tabindex="-1" aria-busy="${state.busy}">${topbar}${state.connected && state.busy ? '<div class="loading-bar" role="progressbar" aria-label="正在处理"></div>' : ''}${content}${state.connected ? workspaceFooter() : ''}</main>`;
+  const workspace = `${brand}<main class="workspace" id="main" tabindex="-1" aria-busy="${state.busy}">${topbar}${state.connected && state.busy ? '<div class="loading-bar" role="progressbar" aria-label="正在处理"><canvas class="sakuga-orb-canvas sm" data-sakuga-orb="working" aria-hidden="true"></canvas></div>' : ''}${content}${state.connected ? workspaceFooter() : ''}</main>`;
   const shell = root.firstElementChild;
   if (state.connected && shell?.classList.contains('glass-shell')) {
     shell.classList.toggle('home-shell', home);
@@ -715,9 +879,23 @@ function render() {
     fill.style.transform = `scaleX(${ratio})`;
     if (priorProgress?.source === source && priorProgress.progress !== progress.dataset.progress) {
       playMotion(fill, { transform: [`scaleX(${Number(priorProgress.progress) / total})`, `scaleX(${Math.min(1, ratio + 0.025)})`, `scaleX(${ratio})`] }, { duration: 380 });
+      const trackRect = progress.querySelector('.review-track')?.getBoundingClientRect();
+      if (trackRect && trackRect.width > 10) sakugaStage.emitStormProgress(trackRect, ratio);
+    }
+  }
+  const stormWrap = root.querySelector('.sakuga-storm-wrap');
+  if (stormWrap) {
+    const ratio = Number(stormWrap.dataset.stormRatio || 0);
+    const stormFill = stormWrap.querySelector('.sakuga-storm-track span');
+    if (stormFill) stormFill.style.transform = `scaleX(${ratio})`;
+    if (priorStorm !== undefined && stormWrap.dataset.stormRatio !== priorStorm) {
+      const trackRect = stormWrap.querySelector('.sakuga-storm-track')?.getBoundingClientRect();
+      if (trackRect && trackRect.width > 10 && ratio > 0) sakugaStage.emitStormProgress(trackRect, ratio);
     }
   }
   renderEditors();
+  refreshSakugaMotionDom();
+  copilot?.renderIsland();
   syncHomeMotion();
   syncAuthMotion();
   restoreFocus(focus);
@@ -787,7 +965,10 @@ document.addEventListener('input', event => {
   if (form?.id === 'task-form') state.taskDraft = readFields(form);
   if (form?.id === 'profile-form') state.profileDraft = Object.fromEntries(new FormData(form));
   if (form?.elements.confirm_password) form.elements.confirm_password.setCustomValidity('');
-  if (form?.id === 'quick-form') state.quickDraft = readFields(form);
+  if (form?.id === 'quick-form') {
+    state.quickDraft = { ...readFields(form), startFocusAfter: Boolean(form.elements.start_focus_after?.checked) };
+    syncQuickChipStates(form);
+  }
   if (form?.id === 'event-modal-form') state.modalEvent.draft[event.target.name] = event.target.value;
   if (form?.id === 'plan-form') {
     if (event.target.id === 'buffer-slider') {
@@ -849,12 +1030,16 @@ document.addEventListener('submit', event => {
     }, false);
   } else if (form.id === 'quick-form') {
     const draft = readFields(form), key = state.quickKey;
+    const startFocusAfter = Boolean(form.elements.start_focus_after?.checked);
     run(async () => {
       const task = await api('/tasks', 'POST', { ...payload(draft), timezone }, key);
       updateTask(task);
       state.quickDraft = null; state.quickKey = null; quickDialog.close();
       state.sources = await api('/sources');
       setNotice('任务已添加，给生活的一件小事留好了位置。');
+      if (startFocusAfter) {
+        copilot.startFocus({ taskId: task.id, title: task.title, plannedMinutes: task.duration_minutes || 25 });
+      }
     });
   } else if (form.id === 'event-modal-form') {
     const item = state.modalEvent;
@@ -1001,6 +1186,75 @@ document.addEventListener('click', event => {
     document.querySelector(state.settingUp ? '#setup-key' : '#account-username').focus();
   }
   else if (action === 'close-quick') quickDialog.close();
+  else if (action === 'quick-to-voice') {
+    quickDialog.close();
+    copilot.openModal('voice', { mode: 'inbox' });
+  }
+  else if (action === 'quick-clear') {
+    state.quickDraft = { title: '', location: '', deadline: null, duration_minutes: null, priority: 'normal', tags: [], notes: '', startFocusAfter: false };
+    renderEditors();
+    quickDialog.querySelector('[name="title"]')?.focus();
+  }
+  else if (action === 'quick-template') {
+    const tpl = quickTemplates.find(item => item.id === button.dataset.template);
+    if (!tpl) return;
+    state.quickDraft = {
+      ...(state.quickDraft || {}),
+      title: tpl.title,
+      location: tpl.location,
+      duration_minutes: tpl.duration,
+      priority: tpl.priority,
+      tags: [...tpl.tags],
+      tagsLocal: tpl.tags.join(', '),
+      notes: tpl.notes
+    };
+    renderEditors();
+    quickDialog.querySelector('[name="title"]')?.focus();
+  }
+  else if (action === 'quick-priority') {
+    const form = button.closest('#quick-form');
+    if (form?.elements.priority) {
+      form.elements.priority.value = button.dataset.priority;
+      form.elements.priority.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  else if (action === 'quick-deadline-preset') {
+    const form = button.closest('#quick-form');
+    const dl = form?.elements.deadline;
+    if (dl) {
+      dl.value = quickDeadlinePresetValue(button.dataset.preset);
+      dl.dispatchEvent(new Event('input', { bubbles: true }));
+      dl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  else if (action === 'quick-duration-preset') {
+    const form = button.closest('#quick-form');
+    const dur = form?.elements.duration_minutes;
+    if (dur) {
+      dur.value = button.dataset.minutes;
+      dur.dispatchEvent(new Event('input', { bubbles: true }));
+      dur.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  else if (action === 'quick-location-preset') {
+    const form = button.closest('#quick-form');
+    const loc = form?.elements.location;
+    if (loc) {
+      loc.value = loc.value.trim() === button.dataset.location ? '' : button.dataset.location;
+      loc.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  else if (action === 'quick-tag-toggle') {
+    const form = button.closest('#quick-form');
+    const inp = form?.elements.tags;
+    if (inp) {
+      const target = button.dataset.tag;
+      const list = inp.value.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+      const next = list.includes(target) ? list.filter(s => s !== target) : [...list, target].slice(0, 5);
+      inp.value = next.join(', ');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
   else if (action === 'close-event-modal') eventDialog.close();
   else if (action === 'add-event') openEvent(null, button.dataset.day);
   else if (action === 'open-event') openEvent(id);
@@ -1098,12 +1352,32 @@ document.addEventListener('click', event => {
     if (conflicts.length) setNotice('其他端也修改了你正在编辑的字段。已保留你的输入，请核对后再保存。', { persistent: true });
     else setNotice('工作空间已更新。');
   });
+  else if (action === 'open-voice') copilot.openModal('voice', { mode: state.page === 'plans' ? 'disruption' : 'inbox' });
+  else if (action === 'open-disruption') copilot.openModal('disruption');
+  else if (action === 'open-focus') copilot.openModal('focus');
+  else if (action === 'open-timetable') copilot.openModal('timetable');
+  else if (action === 'open-insights') copilot.openModal('insights');
+  else if (action === 'start-focus-task') {
+    const task = state.tasks.find(t => t.id === id);
+    if (task) copilot.startFocus({ taskId: task.id, title: task.title, plannedMinutes: task.duration_minutes || 25 });
+  }
+  else if (action === 'breakdown-task') run(async () => {
+    const updated = await api(`/tasks/${id}/breakdown`, 'POST');
+    updateTask(updated);
+    setNotice('AI 微步骤已拆解完成！');
+  });
   else if (action === 'toggle' || action === 'postpone') {
     const task = state.tasks.find(task => task.id === id);
-    run(async () => {
+    const priorityBrick = action === 'toggle' && task?.status !== 'done' ? button.closest('.priority-task') : null;
+    const performToggle = () => run(async () => {
       updateTask(await api(`/tasks/${id}`, 'PATCH', { status: action === 'postpone' ? 'postponed' : task.status === 'done' ? 'todo' : 'done' }));
       setNotice('任务状态已更新。');
     });
+    if (priorityBrick) {
+      animatePriorityBrickExit(priorityBrick, performToggle);
+    } else {
+      performToggle();
+    }
   } else if (action === 'disconnect') {
     guardNavigation(() => run(async () => {
       await api('/account/logout', 'POST');
@@ -1267,6 +1541,19 @@ dialog.addEventListener('close', () => {
   });
 });
 
+document.addEventListener('change', event => {
+  const t = event.target;
+  if (t?.dataset?.subtaskTask && t?.dataset?.subtaskId) {
+    run(async () => {
+      const updated = await api(`/tasks/${t.dataset.subtaskTask}/subtasks/${t.dataset.subtaskId}`, 'PATCH', { done: t.checked });
+      updateTask(updated);
+      setNotice('微步骤状态已更新。');
+    });
+  }
+});
+
+copilot = createWebCopilot({ api, state, load, loadPlans, show, setNotice, render });
+assistant = createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon });
 render();
 sessionStorage.removeItem('lifepilot.token');
 run(async () => {

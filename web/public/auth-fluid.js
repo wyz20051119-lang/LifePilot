@@ -46,10 +46,22 @@ const fragment = `
     float ridge = pow(.5 + .5 * folds, 3.6);
     float envelope = exp(-dot(p * vec2(.98, 1.18), p * vec2(.98, 1.18)) * 2.3);
     float edge = smoothstep(.80, .98, folds) * smoothstep(.18, .86, flow.x + flow.y + .56);
-    vec3 paper = vec3(242., 244., 246.) / 255.;
-    vec3 fogBlue = vec3(73., 100., 129.) / 255.;
-    vec3 color = mix(paper, fogBlue, (.19 + .28 * ridge) * envelope);
-    color = mix(color, fogBlue, edge * envelope * (.28 + influence * .25));
+    vec3 paper = vec3(247., 246., 252.) / 255.;
+    vec3 sakugaLav = vec3(206., 201., 255.) / 255.;
+    vec3 sakugaPink = vec3(255., 200., 228.) / 255.;
+    vec3 sakugaInk = vec3(90., 79., 216.) / 255.;
+    // Ultra-crisp quantized cel-shaded metaball bands + sharp Retina manga halftone dot overlay
+    float band = smoothstep(.24, .252, ridge * envelope);
+    float band2 = smoothstep(.52, .534, edge * envelope + influence * .22);
+    float rim = smoothstep(.225, .237, ridge * envelope) - band;
+    vec3 color = mix(paper, sakugaLav, band * .88);
+    color = mix(color, sakugaPink, band2 * .88);
+    color = mix(color, sakugaInk, clamp(rim, 0., 1.) * .52);
+    float grid = max(20.0, resolution.y / 44.0);
+    vec2 cell = fract(gl_FragCoord.xy / grid) - 0.5;
+    float dotR = mix(0.06, 0.21, clamp(ridge * envelope + influence * 0.3, 0., 1.));
+    float dotMask = 1.0 - smoothstep(dotR - 0.02, dotR + 0.015, length(cell));
+    color = mix(color, sakugaInk, dotMask * 0.20);
     gl_FragColor = vec4(color, 1.0);
   }
 `;
@@ -153,9 +165,9 @@ function draw(now) {
     pointer[0] += (target[0] - pointer[0]) * follow;
     pointer[1] += (target[1] - pointer[1]) * follow;
   }
-  const scale = Math.min(1, 1100 / innerWidth, 820 / innerHeight);
-  const width = Math.max(1, Math.round(innerWidth * scale));
-  const height = Math.max(1, Math.round(innerHeight * scale));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(innerWidth * dpr));
+  const height = Math.max(1, Math.round(innerHeight * dpr));
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;

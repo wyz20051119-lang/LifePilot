@@ -423,17 +423,12 @@ fun PilotApp(
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState())
                         .padding(start = 18.dp, top = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    GlassFloatingDock(
+                    GlassUnifiedSidebar(
                         items = wideNavItems,
                         activeKey = activeTab,
                         onSelect = { vm.requestNavigate(it) },
-                        enabled = !vm.busy,
-                        vertical = true
-                    )
-                    GlassSidebarToolsRail(
                         tools = sidebarTools,
                         enabled = !vm.busy
                     )
@@ -463,10 +458,10 @@ fun PilotApp(
                 .padding(top = 12.dp)
         )
 
-        // #1-271 Sakuga Dash Toast floating notification
+        // #1-271 Sakuga Dash Toast floating notification (covers both notices & errors)
         SakugaDashToast(
-            message = vm.notice,
-            isError = false,
+            message = vm.notice ?: vm.error,
+            isError = vm.notice == null && vm.error != null,
             onDismiss = { vm.clearNotice() },
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -745,12 +740,15 @@ fun Inbox(vm: PilotViewModel) {
                 }
                 SakugaThinkingOrb(mode = SakugaOrbMode.SEARCHING, size = 44.dp)
             }
-            // #1-249 Action Node Cards with fanned-out colorful circular buttons!
+            // #1-239 Tilted Candy Brick Stack + #1-249 Action Node Cards with fanned-out colorful circular buttons!
+            val guideBricks = if (glass.isDark) SakugaCandyBricksDark else SakugaCandyBricksLight
             SakugaActionNodeCard(
                 nodeIndex = "01",
                 title = "收下生活信息",
                 description = "粘贴聊天、通知文字、语音随口说或上传截图",
                 accentColor = Color(0xFFFFE77A),
+                tiltDegrees = -1.35f,
+                cardFill = guideBricks[0],
                 actions = listOf(
                     SakugaNodeAction("示例", Color(0xFFFFB8DB)) { vm.fillExampleInput() },
                     SakugaNodeAction("语音", Color(0xFF9EDBFF)) { vm.openVoiceStudio("inbox") }
@@ -761,6 +759,8 @@ fun Inbox(vm: PilotViewModel) {
                 title = "整理候选任务",
                 description = "AI + 本地 OCR 提取事项，完整保留原始证据",
                 accentColor = Color(0xFFFFB8DB),
+                tiltDegrees = 1.05f,
+                cardFill = guideBricks[1],
                 actions = listOf(
                     SakugaNodeAction("提取", Color(0xFFFFE77A)) { if (vm.input.isNotBlank() || vm.draftImageBase64 != null) vm.extract() }
                 )
@@ -769,27 +769,24 @@ fun Inbox(vm: PilotViewModel) {
                 nodeIndex = "03",
                 title = "由你修改确认",
                 description = "核对时间地点与关键追问，决定要不要落单",
-                accentColor = Color(0xFF9EDBFF),
+                accentColor = Color(0xFF9BF2BA),
+                tiltDegrees = -0.85f,
+                cardFill = guideBricks[2],
                 actions = listOf(
-                    SakugaNodeAction("任务", Color(0xFF9BF2BA)) { vm.requestNavigate("tasks") }
+                    SakugaNodeAction("任务", Color(0xFFFFE77A)) { vm.requestNavigate("tasks") }
                 )
             )
             SakugaActionNodeCard(
                 nodeIndex = "04",
                 title = "进入时空排程",
                 description = "顺路连办、避开夜间作息，一键确认今天计划",
-                accentColor = Color(0xFF9BF2BA),
+                accentColor = Color(0xFF9EDBFF),
+                tiltDegrees = 1.25f,
+                cardFill = guideBricks[3],
                 actions = listOf(
                     SakugaNodeAction("排程", Color(0xFFFFCB91)) { vm.requestNavigate("plans") },
                     SakugaNodeAction("突发", Color(0xFFFFB8DB)) { vm.openDisruptionDialog() }
                 )
-            )
-            HorizontalDivider(color = glass.hairline)
-            Text("决定权，始终在你", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
-            Text(
-                "绝不后台偷读聊天记录；未确认的候选不会进入正式任务，不确定的时间与地点会留空交给你补充。",
-                style = MaterialTheme.typography.bodySmall,
-                color = glass.mutedInk
             )
         }
     }
@@ -848,12 +845,12 @@ fun Inbox(vm: PilotViewModel) {
                 // #1-088 Seamless Youth Marquee
                 SakugaYouthMarquee(
                     items = listOf(
-                        "LIFE PILOT · 拾序",
-                        "语音随口记",
-                        "本地中文 OCR 识图",
-                        "原文证据锚定",
-                        "同地点顺路连办",
-                        "突发一键双策略重排"
+                        "脑子说记住了，其实是骗你的",
+                        "群消息 99+？直接糊进来让 AI 帮你翻",
+                        "取件码截图丢过来，告别驿站原地翻相册",
+                        "快递、还书、打印一趟顺路打包带走",
+                        "突发加课别慌，一键救场保住睡眠",
+                        "先丢收集箱，待办落不落单全凭你发落"
                     )
                 )
             }
@@ -1368,17 +1365,21 @@ fun TaskList(vm: PilotViewModel) {
     val glass = LocalGlassPalette.current
     val now = Instant.now()
     val zone = ZoneId.systemDefault()
+    var onlyHighPriority by rememberSaveable { mutableStateOf(false) }
     val allTags = remember(vm.tasks) {
         vm.tasks.flatMap { it.optJSONArray("tags")?.strings().orEmpty() }.distinct()
     }
+    val doneTotalCount = remember(vm.tasks) { vm.tasks.count { it.optString("status") == "done" } }
+    val allTasksProgress = if (vm.tasks.isEmpty()) 0f else doneTotalCount.toFloat() / vm.tasks.size.toFloat()
     val query = vm.taskSearch.trim().lowercase()
-    val filteredTasks = remember(vm.tasks, vm.taskFilter, vm.tagFilter, query, now) {
+    val filteredTasks = remember(vm.tasks, vm.taskFilter, vm.tagFilter, onlyHighPriority, query, now) {
         vm.tasks.filter { task ->
             val matchesStatus = WorkspaceLogic.taskMatchesStatus(task.optString("status"), task.optional("deadline"), vm.taskFilter, now)
             val tags = task.optJSONArray("tags")?.strings().orEmpty()
             val matchesTag = vm.tagFilter.isBlank() || vm.tagFilter in tags
+            val matchesHigh = !onlyHighPriority || task.optString("priority") == "high"
             val searchable = "${task.optString("title")} ${task.optional("location")} ${tags.joinToString(" ")} ${task.optional("notes")}".lowercase()
-            matchesStatus && matchesTag && (query.isEmpty() || searchable.contains(query))
+            matchesStatus && matchesTag && matchesHigh && (query.isEmpty() || searchable.contains(query))
         }.sortedWith(
             compareBy<JSONObject> { it.optString("status") == "done" }
                 .thenBy { WorkspaceLogic.parseInstant(it.optional("deadline")) ?: Instant.MAX }
@@ -1408,6 +1409,23 @@ fun TaskList(vm: PilotViewModel) {
                             GlassSecondaryButton(onClick = { vm.requestNavigate("inbox") }, enabled = !vm.busy) { Text("粘贴提取") }
                             GlassPrimaryButton(onClick = { vm.openQuickAdd() }, enabled = !vm.busy) { Text("+ 新建任务") }
                         }
+                    }
+
+                    // #1-270 Storm Progress Bar tracking total completion across all tasks
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("总任务风暴完成度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                            Text(
+                                if (vm.tasks.isEmpty()) "待创建" else "${(allTasksProgress * 100).toInt()}%（$doneTotalCount / ${vm.tasks.size}）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.fogBlue
+                            )
+                        }
+                        SakugaStormProgress(progress = allTasksProgress)
                     }
 
                     OutlinedTextField(
@@ -1451,6 +1469,19 @@ fun TaskList(vm: PilotViewModel) {
                             }
                         }
                         Spacer(Modifier.width(10.dp))
+                        // #1-267 Smear Toggle for instant High-Priority slice
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("仅高优", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
+                            SakugaSmearToggle(
+                                checked = onlyHighPriority,
+                                onCheckedChange = { onlyHighPriority = it },
+                                enabled = !vm.busy
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         GlassSegmentedSwitch(
                             options = listOf("list" to "列表", "board" to "看板"),
                             selectedKey = vm.taskView,

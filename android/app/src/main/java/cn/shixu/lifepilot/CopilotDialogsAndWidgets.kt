@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -338,7 +339,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                         )
                         drawArc(
                             brush = Brush.sweepGradient(
-                                listOf(glass.fogBlue, Color(0xFF7CA7D6), glass.fogBlueHover)
+                                listOf(SakugaColors.Line, SakugaColors.Accent, SakugaColors.Primary, SakugaColors.Line)
                             ),
                             startAngle = -90f,
                             sweepAngle = (progress.coerceIn(0.02f, 1f) * 360f),
@@ -358,6 +359,19 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                             color = glass.mutedInk
                         )
                     }
+                }
+
+                // #1-270 Storm Progress Bar synced with live focus countdown!
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("专注风暴推进", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                        Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = MaterialTheme.typography.labelSmall, color = SakugaColors.Accent)
+                    }
+                    SakugaStormProgress(progress = progress)
                 }
 
                 // Overtime conflict warning banner
@@ -744,6 +758,33 @@ fun WeeklyReviewDialog(vm: PilotViewModel) {
                 ReviewMetricBox("累计专注", "$focusMins", "分钟", Modifier.weight(1f))
             }
 
+            // #1-268 Drag-Trail Slider + #1-270 Storm Progress Bar for interactive weekly focus target
+            var weeklyGoalMins by rememberSaveable { mutableFloatStateOf(120f) }
+            val focusGoalProgress = (focusMins.toFloat() / weeklyGoalMins.coerceAtLeast(15f)).coerceIn(0f, 1f)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("本周专注目标进度（拖动滑块自由设定）", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                    Text(
+                        "${(focusGoalProgress * 100).toInt()}%（$focusMins / ${weeklyGoalMins.toInt()}分）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.fogBlue
+                    )
+                }
+                SakugaStormProgress(progress = focusGoalProgress)
+                SakugaDragTrailSlider(
+                    value = weeklyGoalMins,
+                    onValueChange = { weeklyGoalMins = it },
+                    valueRange = 30f..300f,
+                    step = 15f,
+                    unitSuffix = "分",
+                    enabled = !vm.busy
+                )
+            }
+
             Surface(
                 color = glass.tintWash,
                 shape = RoundedCornerShape(18.dp),
@@ -899,6 +940,33 @@ fun InsightsScreen(vm: PilotViewModel) {
                 ReviewMetricBox("近7天完成", "$completed7d", "项", Modifier.weight(1f))
                 ReviewMetricBox("顺路省时", "$savedBuf", "分钟", Modifier.weight(1f))
                 ReviewMetricBox("累计专注", "$focusMins", "分钟", Modifier.weight(1f))
+            }
+
+            // #1-268 Drag-Trail Slider + #1-270 Storm Progress Bar for interactive weekly focus target
+            var weeklyGoalMins by rememberSaveable { mutableFloatStateOf(120f) }
+            val focusGoalProgress = (focusMins.toFloat() / weeklyGoalMins.coerceAtLeast(15f)).coerceIn(0f, 1f)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("本周专注目标进度（拖动滑块自由设定）", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                    Text(
+                        "${(focusGoalProgress * 100).toInt()}%（$focusMins / ${weeklyGoalMins.toInt()}分）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.fogBlue
+                    )
+                }
+                SakugaStormProgress(progress = focusGoalProgress)
+                SakugaDragTrailSlider(
+                    value = weeklyGoalMins,
+                    onValueChange = { weeklyGoalMins = it },
+                    valueRange = 30f..300f,
+                    step = 15f,
+                    unitSuffix = "分",
+                    enabled = !vm.busy
+                )
             }
 
             Surface(

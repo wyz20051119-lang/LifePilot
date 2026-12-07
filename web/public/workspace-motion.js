@@ -1,3 +1,4 @@
+import { emitDockGooeyTrail } from './sakuga-motion.js';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const settingsKey = 'lifepilot.workspace-settings';
 let themeTransition;
@@ -43,7 +44,7 @@ export async function transitionAccess(entering, update) {
 }
 
 export function installCardSpotlight() {
-  const surfaces = '.glass-shell :is(.home-dock, .panel, .topbar, .page-head, .calendar-scroll, .original-panel, .board-column, .board-task, .right-rail, .recent-source), .brand-signature, .access-shell .auth-panel, .editor-dialog[open]';
+  const surfaces = '.glass-shell :is(.sakuga-unified-sidebar, .panel, .topbar, .page-head, .calendar-scroll, .original-panel, .board-column, .board-task, .right-rail, .recent-source), .brand-signature, .access-shell .auth-panel, .editor-dialog[open]';
   let card, pointer, frame = 0;
 
   function setCard(next) {
@@ -129,6 +130,8 @@ export function updateDock(dock, page, busy, content) {
       return { offset, transform: pose(y, Math.max(height * .75, end - y), width) };
     });
   const timing = { duration: 400 };
+  // #1-147 Gooey Trail sakura droplet lagging behind the active dock capsule
+  emitDockGooeyTrail(items[previous]?.getBoundingClientRect(), item.getBoundingClientRect());
   playMotion(pill, frames, { ...timing, easing: 'linear' });
   playMotion(item.querySelector('.home-dock-glyph'), [
     { transform: 'scale(1)', easing: 'ease-out' },

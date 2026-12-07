@@ -1,1 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#315b44"/><g fill="#f5f8ed"><rect x="10" y="10" width="20" height="4" rx="2"/><rect x="10" y="18" width="15" height="4" rx="2"/><rect x="10" y="26" width="10" height="4" rx="2"/><circle cx="28" cy="28" r="3"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="squircle">
+      <rect x="28" y="28" width="440" height="440" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <!-- Solid cel-shaded lavender offset shadow -->
+  <rect x="44" y="44" width="440" height="440" rx="112" fill="#B8B3FF"/>
+
+  <!-- Main anime-violet squircle with cel-shaded upper highlight band -->
+  <g clip-path="url(#squircle)">
+    <rect x="28" y="28" width="440" height="440" fill="#5A4FD8"/>
+    <!-- Upper-left diagonal cel highlight -->
+    <polygon points="28,28 360,28 28,320" fill="#746BF0"/>
+    <!-- Lower-right deep indigo cel shadow corner -->
+    <polygon points="468,210 468,468 210,468" fill="#4338B8"/>
+    <!-- Subtle manga halftone dots in bottom-left corner -->
+    <g fill="#1D1A4A" opacity="0.16">
+      <circle cx="80" cy="400" r="7"/><circle cx="112" cy="400" r="6"/><circle cx="144" cy="400" r="5"/>
+      <circle cx="80" cy="432" r="8"/><circle cx="112" cy="432" r="7"/><circle cx="144" cy="432" r="6"/><circle cx="176" cy="432" r="4.5"/>
+    </g>
+  </g>
+
+  <!-- Crisp thick comic ink outline around squircle -->
+  <rect x="28" y="28" width="440" height="440" rx="112" fill="none" stroke="#1D1A4A" stroke-width="18"/>
+
+  <!-- Cel shadow beneath the 3 origami layers -->
+  <g transform="translate(10, 12)" fill="#1D1A4A" opacity="0.28">
+    <path d="M214 126 H344 C362 126 368 148 355 160 L314 196 C306 203 296 206 286 206 H184 C166 206 160 184 173 172 L200 144 C206 138 210 126 214 126 Z"/>
+    <path d="M180 218 H326 C344 218 350 240 337 252 L298 286 C290 293 280 296 270 296 H156 C138 296 132 274 145 262 L170 232 C175 225 178 218 180 218 Z"/>
+    <path d="M150 308 H258 C272 308 282 315 292 327 L312 350 L368 286 C380 272 402 284 391 300 L328 388 C316 404 294 406 281 391 L252 358 H128 C110 358 104 336 117 324 L138 312 C142 309 146 308 150 308 Z"/>
+  </g>
+
+  <!-- Layer 1 (Top Origami Sheet): Sunbeam Lemon Yellow #FFE77A -->
+  <path d="M212 124 H342 C360 124 366 146 353 158 L312 194 C304 201 294 204 284 204 H182 C164 204 158 182 171 170 L198 142 C204 134 208 124 212 124 Z"
+        fill="#FFE77A" stroke="#1D1A4A" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Highlight strip on top layer -->
+  <path d="M218 144 H322" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" opacity="0.72"/>
+
+  <!-- Layer 2 (Middle Origami Sheet): Crisp Sakuga White #FFFFFF -->
+  <path d="M178 216 H324 C342 216 348 238 335 250 L296 284 C288 291 278 294 268 294 H154 C136 294 130 272 143 260 L168 230 C173 223 176 216 178 216 Z"
+        fill="#FFFFFF" stroke="#1D1A4A" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Subtle lavender cel shadow along bottom edge of layer 2 -->
+  <path d="M158 278 H274" stroke="#B8B3FF" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Layer 3 (Bottom Origami Sheet + Sakura Magenta Checkmark Tail!) -->
+  <!-- White base fold -->
+  <path d="M148 306 H256 C270 306 280 313 290 325 L312 350 L368 286 C380 272 402 284 391 300 L328 388 C316 404 294 406 281 391 L250 356 H126 C108 356 102 334 115 322 L136 310 C140 307 144 306 148 306 Z"
+        fill="#FFFFFF" stroke="#1D1A4A" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Vibrant Sakura Magenta checkmark wing overlay -->
+  <path d="M294 370 L364 288 C376 274 398 286 387 302 L326 386 C318 398 302 399 294 388 Z"
+        fill="#FF5FA8" stroke="#1D1A4A" stroke-width="12" stroke-linejoin="round"/>
+  <!-- Glossy white tick highlight on sakura wing -->
+  <path d="M326 356 L369 304" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" opacity="0.72"/>
+
+  <!-- 4-point Sakuga Sparkle ✦ next to checkmark tip -->
+  <path d="M398 188 L406 210 L428 218 L406 226 L398 248 L390 226 L368 218 L390 210 Z"
+        fill="#FFE77A" stroke="#1D1A4A" stroke-width="9" stroke-linejoin="round"/>
+</svg>

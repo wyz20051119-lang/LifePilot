@@ -306,10 +306,10 @@ fun AuthScreen(vm: PilotViewModel) {
                         SakugaYouthMarquee(
                             items = listOf(
                                 "LIFE PILOT · 拾序",
-                                "元气赛璐璐交互",
-                                "随口语音记待办",
-                                "拍课表秒导入",
-                                "突发一键双策略重排"
+                                "专治“等会儿就做”和“我刚才要干嘛来着”",
+                                "随口吐槽一句，待办自动排队站好",
+                                "拍张课表照片，一学期日程原地起飞",
+                                "计划赶不上变化？一键重排稳住局面"
                             ),
                             modifier = Modifier.widthIn(max = 460.dp)
                         )
@@ -327,6 +327,16 @@ fun AuthScreen(vm: PilotViewModel) {
                 }
             }
         }
+        // #1-271 Sakuga Dash Toast on AuthScreen for instant feedback
+        SakugaDashToast(
+            message = vm.notice ?: vm.error,
+            isError = vm.notice == null && vm.error != null,
+            onDismiss = { vm.clearNotice() },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp)
+        )
     }
 }
 

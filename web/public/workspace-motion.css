@@ -260,7 +260,7 @@ dialog::backdrop { background: #10121665; }
     --spotlight-tint: color-mix(in srgb, var(--accent) 32%, transparent);
     --spotlight-edge: #c9e1ff;
   }
-  :is(.home-dock, .topbar, .brand-signature).spotlight-card {
+  :is(.sakuga-unified-sidebar, .home-dock, .topbar, .brand-signature).spotlight-card {
     --spotlight-core: color-mix(in srgb, var(--glass-highlight) 65%, transparent);
     --spotlight-edge: var(--glass-highlight);
   }

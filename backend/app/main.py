@@ -21,6 +21,7 @@ from .llm_extractor import active_extractor_name, current_llm_model, extract_sou
 from .ocr import available_ocr_engine, is_ocr_available
 from .database import connect
 from .account import authorize, init_account_tables, router as account_router
+from .assistant import router as assistant_router
 from .copilot import router as copilot_router
 from .planning import router as planning_router
 from .review import review_candidate, revision
@@ -424,4 +425,5 @@ app.include_router(account_router)
 app.include_router(workspace_router)
 app.include_router(planning_router, dependencies=[Depends(authorize)])
 app.include_router(copilot_router, dependencies=[Depends(authorize)])
+app.include_router(assistant_router, dependencies=[Depends(authorize)])
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parents[2] / 'web' / 'public', html=True), name='web')

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 fun buildEntriesForDay(vm: PilotViewModel, dayKey: String, zone: ZoneId = ZoneId.systemDefault()): List<TimelineEntry> {
@@ -73,6 +74,7 @@ fun buildEntriesForDay(vm: PilotViewModel, dayKey: String, zone: ZoneId = ZoneId
     return (fixed + scheduled).sortedBy { WorkspaceLogic.parseInstant(it.startAt) ?: Instant.EPOCH }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(vm: PilotViewModel) {
     val glass = LocalGlassPalette.current
@@ -377,14 +379,28 @@ fun TodayScreen(vm: PilotViewModel) {
                                     color = glass.mutedInk
                                 )
                             }
-                            // Exact Web .timeline-node: hollow ring for fixed event, solid carbon dot for confirmed task
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (entry.kind == "task") glass.carbonInk else Color.Transparent)
-                                    .border(1.8.dp, glass.carbonInk, CircleShape)
-                            )
+                            // #1-269 Slash Checkbox directly on scheduled timeline tasks; hollow ink dot for fixed events
+                            if (entry.kind == "task") {
+                                val matchingTask = vm.tasks.find { it.getString("id") == entry.id }
+                                SakugaSlashCheckbox(
+                                    checked = entry.done,
+                                    onCheckedChange = { checked ->
+                                        if (matchingTask != null) {
+                                            vm.changeTaskStatus(matchingTask, if (checked) "done" else "todo")
+                                        }
+                                    },
+                                    enabled = !vm.busy && matchingTask != null
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 9.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Transparent)
+                                        .border(2.dp, glass.carbonInk, CircleShape)
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = entry.title,
@@ -473,6 +489,157 @@ fun TodayScreen(vm: PilotViewModel) {
         }
     }
 
+    val todayAiPilotCard: @Composable () -> Unit = {
+        val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
+        val hasHistory = vm.assistantMessages.isNotEmpty()
+        val isOpen = vm.assistantExpanded || hasHistory || vm.assistantBusy
+        val llmOnline = vm.llmConfigured
+        val modelLabel = if (llmOnline) "DeepSeek · 已连接" else "本地智能引擎"
+
+        GlassCard(strong = true, cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SakugaThinkingOrb(
+                        mode = if (vm.assistantBusy) SakugaOrbMode.SEARCHING else SakugaOrbMode.WORKING,
+                        size = 40.dp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("小序 AI · 全站领航", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = glass.carbonInk)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (llmOnline) Color(0xFFE6FFF0) else Color(0xFFEEEAFA))
+                                    .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(modelLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = SakugaColors.Ink)
+                            }
+                        }
+                        Text("一句话直接增改待办、写日历、排计划或拉起专注。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    }
+                }
+                if (hasHistory) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { vm.toggleAssistantExpanded() }) {
+                            Text(if (isOpen) "收起" else "展开", color = glass.mutedInk)
+                        }
+                        TextButton(onClick = { vm.clearAssistantHistory() }) {
+                            Text("清空", color = glass.mutedInk)
+                        }
+                    }
+                }
+            }
+
+            if (isOpen && (hasHistory || vm.assistantBusy)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (glass.isDark) Color(0xFF151236) else Color(0xFFF7F6FC))
+                        .border(1.6.dp, inkColor, RoundedCornerShape(16.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    vm.assistantMessages.takeLast(6).forEach { turn ->
+                        val isUser = turn.role == "user"
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (turn.receipts.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    turn.receipts.forEach { r ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFF9BF2BA))
+                                                .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                        ) {
+                                            Text("✓ $r", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = SakugaColors.Ink)
+                                        }
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isUser) Color(0xFF5A4FD8) else if (glass.isDark) Color(0xFF211C4F) else Color.White)
+                                    .border(1.6.dp, inkColor, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    turn.content,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isUser) Color.White else glass.carbonInk
+                                )
+                            }
+                        }
+                    }
+                    if (vm.assistantBusy) {
+                        Text("小序正在调用 DeepSeek 思考并操作工作空间…", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = vm.assistantDraft,
+                    onValueChange = { vm.updateAssistantDraft(it) },
+                    placeholder = { Text("告诉小序想做什么… 如：规划今天安排 / 记一条拿快递", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    enabled = !vm.assistantBusy,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                GlassPrimaryButton(
+                    onClick = { vm.sendAssistantMessage() },
+                    enabled = !vm.assistantBusy && vm.assistantDraft.trim().isNotEmpty()
+                ) {
+                    Text(if (vm.assistantBusy) "思考中…" else "发送")
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    Triple("总结今日重点", "帮我总结一下今天最紧要的待办和安排建议", Color(0xFFFFE77A)),
+                    Triple("规划今日排程", "帮我基于现有待办和固定日程，生成一份今天的时空顺路排程方案", Color(0xFF9EDBFF)),
+                    Triple("记一条拿快递", "帮我新建一条任务：去菜鸟驿站拿快递，今天18:00前截止，地点菜鸟驿站，预计15分钟", Color(0xFFFFB8DB)),
+                    Triple("开启25分专注", "挑出我现在最紧急的一项任务，立刻帮我开启 25 分钟沉浸专注", Color(0xFF9BF2BA))
+                ).forEach { (label, prompt, bg) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(bg)
+                            .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                            .clickable(enabled = !vm.assistantBusy) { vm.sendAssistantMessage(prompt) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = SakugaColors.Ink)
+                    }
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("todayScreen")) {
         val isWide = maxWidth >= 820.dp
         LazyColumn(
@@ -480,6 +647,7 @@ fun TodayScreen(vm: PilotViewModel) {
             contentPadding = PaddingValues(horizontal = if (isWide) 28.dp else 18.dp, vertical = if (isWide) 12.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item { todayAiPilotCard() }
             if (isWide) {
                 // Serene 2-column Tablet layout: Left (Overview + Timeline) / Right (Balanced Priority Card)
                 item {
@@ -721,12 +889,36 @@ fun WeekCalendarScreen(
                         Text(caption, style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
                     }
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("● 固定日程", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
                         Text("● 已排任务", style = MaterialTheme.typography.labelSmall, color = glass.fogBlue)
                         Text("● 截止事项（非已排时段）", style = MaterialTheme.typography.labelSmall, color = glass.warningText)
+                        // #1-267 Smear Toggles right inside the Week Calendar header
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("显示已排任务", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
+                            SakugaSmearToggle(
+                                checked = vm.preferences.showTasks,
+                                onCheckedChange = { checked -> vm.updateWorkspacePreferences { it.copy(showTasks = checked) } },
+                                enabled = !vm.busy
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("显示已完成", style = MaterialTheme.typography.labelSmall, color = if (vm.preferences.showTasks) glass.carbonInk else glass.mutedInk)
+                            SakugaSmearToggle(
+                                checked = vm.preferences.showCompleted,
+                                onCheckedChange = { checked -> vm.updateWorkspacePreferences { it.copy(showCompleted = checked) } },
+                                enabled = !vm.busy && vm.preferences.showTasks
+                            )
+                        }
                     }
                 }
             }
@@ -775,11 +967,41 @@ fun WeekCalendarScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickAddDialog(vm: PilotViewModel) {
     if (!vm.showQuickAdd) return
     val glass = LocalGlassPalette.current
     val draft = vm.quickDraft
+    val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
+    val shadeColor = if (glass.isDark) SakugaColors.DarkShade else SakugaColors.Shade
+    val zone = remember { ZoneId.systemDefault() }
+
+    data class QuickTpl(
+        val label: String,
+        val bg: Color,
+        val title: String,
+        val loc: String,
+        val mins: String,
+        val pri: String,
+        val tags: String,
+        val notes: String
+    )
+    val templates = remember {
+        listOf(
+            QuickTpl("拿快递", Color(0xFFFFE77A), "去菜鸟驿站拿快递", "菜鸟驿站", "15", "normal", "跑腿, 生活", "提前截好取件码，顺路带回宿舍。"),
+            QuickTpl("图书馆还书", Color(0xFF9EDBFF), "去图书馆还书", "图书馆", "20", "normal", "学习, 跑腿", "顺便查看有没有快到期的借阅。"),
+            QuickTpl("实验/作业", Color(0xFFFFB8DB), "完成实验报告与作业", "图书馆自习区", "60", "high", "学习, 项目", "先列提纲再补数据图表与结论。"),
+            QuickTpl("打印资料", Color(0xFF9BF2BA), "打印讲义与报名材料", "打印店", "15", "normal", "跑腿, 学习", "先导出 PDF，防止格式错位。"),
+            QuickTpl("整理复盘", Color(0xFFDDD8FF), "整理本周日程与手帐", "宿舍", "30", "low", "生活, 整理", "清点未完成事项并标出下周重点。")
+        )
+    }
+
+    fun applyDeadlinePreset(daysAdd: Long, hour: Int) {
+        val dayKey = LocalDate.now(zone).plusDays(daysAdd).toString()
+        val iso = WorkspaceLogic.dayStartIso(dayKey, hour, 0, zone)
+        vm.updateQuickDraft(draft.copy(deadline = iso, originalDeadline = iso))
+    }
 
     Dialog(
         onDismissRequest = { vm.closeQuickAdd() },
@@ -791,44 +1013,189 @@ fun QuickAddDialog(vm: PilotViewModel) {
     ) {
         GlassCard(
             strong = true,
-            cornerRadius = 24.dp,
-            contentPadding = PaddingValues(22.dp),
+            cornerRadius = 26.dp,
+            contentPadding = PaddingValues(20.dp),
             modifier = Modifier
-                .widthIn(max = 540.dp)
-                .fillMaxWidth(0.90f)
-                .heightIn(max = 680.dp)
+                .widthIn(max = 580.dp)
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 740.dp)
                 .testTag("quickAddDialog")
         ) {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("快速新增任务", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-                    TextButton(onClick = { vm.closeQuickAdd() }, enabled = !vm.busy) { Text("关闭", color = glass.mutedInk) }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFFFF5FA8))
+                                .border(1.5.dp, inkColor, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 2.dp)
+                        ) {
+                            Text("QUICK CAPTURE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = Color.White)
+                        }
+                        Text("快速新增任务", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = glass.carbonInk)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassSecondaryButton(
+                            onClick = {
+                                vm.closeQuickAdd()
+                                vm.openVoiceStudio("inbox")
+                            },
+                            enabled = !vm.busy
+                        ) { Text("语音填单") }
+                        TextButton(onClick = { vm.closeQuickAdd() }, enabled = !vm.busy) { Text("关闭", color = glass.mutedInk) }
+                    }
                 }
                 Text(
-                    "已经想清楚的事，直接记下来。保存后成为正式任务，原文仍可追溯。",
+                    "一键套模板、点选标签或拨动滑块，3 秒把念头落地成正式任务。",
                     style = MaterialTheme.typography.bodySmall,
                     color = glass.mutedInk
                 )
 
-                vm.error?.let { err ->
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
-                        Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    vm.error?.let { err ->
+                        Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                            Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(10.dp))
+                        }
                     }
-                }
 
-                TaskDraftFieldsEditor(
-                    draft = draft,
-                    onDraftChange = vm::updateQuickDraft,
-                    enabled = !vm.busy,
-                    titleTag = "quickTitle"
-                )
+                    // One-click scenario templates strip
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("场景模板 · 一键预填", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = glass.carbonInk)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            templates.forEach { tpl ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(tpl.bg)
+                                        .border(1.6.dp, inkColor, RoundedCornerShape(999.dp))
+                                        .clickable(enabled = !vm.busy) {
+                                            vm.updateQuickDraft(
+                                                draft.copy(
+                                                    title = tpl.title,
+                                                    location = tpl.loc,
+                                                    durationMinutes = tpl.mins,
+                                                    priority = tpl.pri,
+                                                    tagsText = tpl.tags,
+                                                    notes = tpl.notes
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                ) {
+                                    Text(tpl.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = SakugaColors.Ink)
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick deadline presets + #1-267 Smear Toggle for urgent priority
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("快捷截止时间", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = glass.carbonInk)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                Triple("今天 18:00", 0L, 18),
+                                Triple("今晚 21:00", 0L, 21),
+                                Triple("明早 10:00", 1L, 10),
+                                Triple("明晚 18:00", 1L, 18)
+                            ).forEach { (label, days, hr) ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (glass.isDark) Color(0xFF28235C) else Color(0xFFEEEAFA))
+                                        .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                        .clickable(enabled = !vm.busy) { applyDeadlinePreset(days, hr) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = glass.carbonInk)
+                                }
+                            }
+                        }
+                    }
+
+                    // #1-267 Smear Toggle & #1-268 Drag-Trail Slider + duration quick pills
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("标记为高优先级加急", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
+                        SakugaSmearToggle(
+                            checked = draft.priority == "high",
+                            onCheckedChange = { urgent -> vm.updateQuickDraft(draft.copy(priority = if (urgent) "high" else "normal")) },
+                            enabled = !vm.busy
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(15, 30, 45, 60, 90).forEach { mins ->
+                                val active = draft.durationMinutes.toIntOrNull() == mins
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) Color(0xFFFFE77A) else if (glass.isDark) Color(0xFF28235C) else Color(0xFFEEEAFA))
+                                        .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                        .clickable(enabled = !vm.busy) { vm.updateQuickDraft(draft.copy(durationMinutes = mins.toString())) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("${mins}分", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (active) SakugaColors.Ink else glass.carbonInk)
+                                }
+                            }
+                        }
+                        SakugaDragTrailSlider(
+                            value = (draft.durationMinutes.toIntOrNull() ?: 30).coerceIn(5, 180).toFloat(),
+                            onValueChange = { snapped ->
+                                vm.updateQuickDraft(draft.copy(durationMinutes = snapped.toInt().coerceIn(5, 180).toString()))
+                            },
+                            valueRange = 5f..180f,
+                            step = 5f,
+                            unitSuffix = "分",
+                            enabled = !vm.busy
+                        )
+                    }
+
+                    // Quick tag toggle chips
+                    val currentTags = draft.tagsText.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("学习", "生活", "跑腿", "项目", "健康", "整理").forEach { tag ->
+                            val selected = currentTags.contains(tag)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) Color(0xFFFFE77A) else if (glass.isDark) Color(0xFF28235C) else Color(0xFFEEEAFA))
+                                    .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !vm.busy) {
+                                        val next = if (selected) currentTags - tag else (currentTags + tag).take(5)
+                                        vm.updateQuickDraft(draft.copy(tagsText = next.joinToString(", ")))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (selected) "✓ $tag" else "+ $tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) SakugaColors.Ink else glass.carbonInk
+                                )
+                            }
+                        }
+                    }
+
+                    TaskDraftFieldsEditor(
+                        draft = draft,
+                        onDraftChange = vm::updateQuickDraft,
+                        enabled = !vm.busy,
+                        titleTag = "quickTitle"
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

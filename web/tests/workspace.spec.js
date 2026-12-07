@@ -8,7 +8,7 @@ test('已初始化的登录页只要求账号和密码', async ({ page }) => {
   await expect(page.getByLabel('密码', { exact: true })).toHaveAttribute('autocomplete', 'current-password');
   await expect(page.getByLabel('旧访问密钥', { exact: true })).toHaveCount(0);
 });
-test('成功提示三秒内淡出，重复操作重新计时，错误继续显示', async ({ page }) => {
+test('成功提示短暂显示后淡出，重复操作重新计时，错误继续显示', async ({ page }) => {
   await page.goto('/');
   await signIn(page);
   await page.clock.install();
@@ -16,12 +16,12 @@ test('成功提示三秒内淡出，重复操作重新计时，错误继续显�
   const notice = page.getByRole('status').filter({ hasText: '工作空间已更新' });
   await refresh.click();
   await expect(notice).toBeVisible();
-  await page.clock.fastForward(2500);
+  await page.clock.fastForward(1100);
   await refresh.click();
   await expect(notice).toBeVisible();
-  await page.clock.fastForward(2000);
+  await page.clock.fastForward(900);
   await expect(notice).toBeVisible();
-  await page.clock.fastForward(680);
+  await page.clock.fastForward(400);
   const exit = await notice.evaluate(el => el.getAnimations().find(a => a.effect.getTiming().duration === 360)?.effect.getKeyframes());
   expect(exit?.at(-1)).toMatchObject({ opacity: '0', height: '0px' });
   await expect(notice).toHaveCount(0);
@@ -30,9 +30,9 @@ test('成功提示三秒内淡出，重复操作重新计时，错误继续显�
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await refresh.click();
   await expect(notice).toBeVisible();
-  await page.clock.fastForward(2750);
+  await page.clock.fastForward(1400);
   await expect(notice).toHaveCSS('opacity', '1');
-  await page.clock.fastForward(300);
+  await page.clock.fastForward(260);
   await expect(notice).toHaveCount(0);
 
   await refresh.click();

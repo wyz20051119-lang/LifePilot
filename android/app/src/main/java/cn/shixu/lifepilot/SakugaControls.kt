@@ -894,9 +894,9 @@ fun SakugaDashToast(
         }
     }
 
+    val totalShow = if (isError) 2.6f else 1.6f
     LaunchedEffect(activeMessage, startNanos) {
         if (activeMessage == null || startNanos == 0L) return@LaunchedEffect
-        val totalShow = 3.2f
         while (true) {
             withFrameNanos { now ->
                 clock = (now - startNanos) / 1_000_000_000f
@@ -919,13 +919,13 @@ fun SakugaDashToast(
 
     val shown = activeMessage ?: return
     val density = LocalDensity.current
-    // #1-271: Dash from -280dp on spring(280, 18), stretch horizontally up to 2.2x while rushing, shrink at 3.2s on spring(500, 26)
+    // #1-271: Dash from -280dp on spring(280, 18), stretch horizontally up to 2.2x while rushing, shrink at totalShow on spring(500, 26)
     val dashOffsetDp = sakugaSpring(clock, -280f, 0f, 280f, 18f)
     val approxVel = abs(sakugaSpring(clock + 0.016f, -280f, 0f, 280f, 18f) - dashOffsetDp) / 0.016f
     val stretchX = (1f + (approxVel / 950f)).coerceIn(1f, 2.15f)
     val squashY = 1f / sqrt(stretchX)
-    val exitScale = if (clock >= 3.2f) {
-        sakugaSpring(clock - 3.2f, 1f, 0f, 500f, 26f).coerceIn(0f, 1.15f)
+    val exitScale = if (clock >= totalShow) {
+        sakugaSpring(clock - totalShow, 1f, 0f, 500f, 26f).coerceIn(0f, 1.15f)
     } else 1f
 
     val shape = RoundedCornerShape(15.dp)

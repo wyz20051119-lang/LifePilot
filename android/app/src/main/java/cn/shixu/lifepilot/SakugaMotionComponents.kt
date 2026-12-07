@@ -86,7 +86,7 @@ import java.time.ZoneId
 import kotlin.math.*
 
 // Youthful cel-shaded candy brick fills harmonized with Sakuga palette
-private val SakugaCandyBricksLight = listOf(
+internal val SakugaCandyBricksLight = listOf(
     Color(0xFFFFE77A), // Sunbeam Lemon
     Color(0xFFFFB8DB), // Sakura Milk
     Color(0xFF9BF2BA), // Mint Soda
@@ -95,7 +95,7 @@ private val SakugaCandyBricksLight = listOf(
     Color(0xFFFFCB91)  // Peach Punch
 )
 
-private val SakugaCandyBricksDark = listOf(
+internal val SakugaCandyBricksDark = listOf(
     Color(0xFF3E3520),
     Color(0xFF422241),
     Color(0xFF1D3B32),
@@ -1569,11 +1569,16 @@ fun SakugaActionNodeCard(
     description: String,
     accentColor: Color,
     actions: List<SakugaNodeAction>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tiltDegrees: Float = 0f,
+    cardFill: Color? = null
 ) {
     val glass = LocalGlassPalette.current
     val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
     val shadeColor = if (glass.isDark) SakugaColors.DarkShade else SakugaColors.Shade
+    val resolvedFill = cardFill ?: (if (glass.isDark) Color(0xFF211C4F) else Color.White)
+    val badgeBg = if (cardFill != null) (if (glass.isDark) SakugaColors.DarkCard else Color.White) else accentColor
+    val badgeFg = if (cardFill != null) inkColor else SakugaColors.Ink
     var fannedOut by remember { mutableStateOf(false) }
 
     val cardLift by animateDpAsState(
@@ -1581,12 +1586,18 @@ fun SakugaActionNodeCard(
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "nodeLift"
     )
+    val animatedTilt by animateFloatAsState(
+        targetValue = if (fannedOut) 0f else tiltDegrees,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+        label = "nodeTilt"
+    )
 
     Box(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset(y = cardLift)
+                .graphicsLayer { rotationZ = animatedTilt }
                 .drawWithContent {
                     val cr = 18.dp.toPx()
                     val off = 3.dp.toPx()
@@ -1597,11 +1608,19 @@ fun SakugaActionNodeCard(
                         cornerRadius = CornerRadius(cr, cr)
                     )
                     drawRoundRect(
-                        color = if (glass.isDark) Color(0xFF211C4F) else Color.White,
+                        color = resolvedFill,
                         topLeft = Offset.Zero,
                         size = size,
                         cornerRadius = CornerRadius(cr, cr)
                     )
+                    if (cardFill != null) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = if (glass.isDark) 0.08f else 0.42f),
+                            topLeft = Offset(5.dp.toPx(), 4.dp.toPx()),
+                            size = Size(size.width * 0.42f, 5.dp.toPx()),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        )
+                    }
                     drawContent()
                     drawRoundRect(
                         color = inkColor,
@@ -1621,7 +1640,7 @@ fun SakugaActionNodeCard(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(accentColor)
+                    .background(badgeBg)
                     .border(2.dp, inkColor, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
@@ -1629,12 +1648,16 @@ fun SakugaActionNodeCard(
                     nodeIndex,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Black,
-                    color = SakugaColors.Ink
+                    color = badgeFg
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = inkColor)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (cardFill != null && !glass.isDark) SakugaColors.Ink.copy(alpha = 0.74f) else glass.mutedInk
+                )
             }
 
             // #1-249 Fanned-out colorful circular action buttons (stagger 0.05s, damping 0.66)

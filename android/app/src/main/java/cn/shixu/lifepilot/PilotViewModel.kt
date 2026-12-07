@@ -40,6 +40,13 @@ data class ActiveFocusState(
     val conflictWarning: String? = null
 )
 
+data class AssistantTurn(
+    val role: String,
+    val content: String,
+    val receipts: List<String> = emptyList(),
+    val suggestions: List<String> = emptyList()
+)
+
 class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     var bootstrapping by mutableStateOf(true)
         private set
@@ -171,6 +178,16 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     var activeFocus by mutableStateOf<ActiveFocusState?>(null)
         private set
     private var focusTickerJob: Job? = null
+
+    // Embedded Today Overview DeepSeek AI Pilot ("小序 AI · 全站领航")
+    var assistantMessages by mutableStateOf<List<AssistantTurn>>(emptyList())
+        private set
+    var assistantDraft by mutableStateOf("")
+        private set
+    var assistantBusy by mutableStateOf(false)
+        private set
+    var assistantExpanded by mutableStateOf(false)
+        private set
 
     var busy by mutableStateOf(false)
         private set
@@ -1569,6 +1586,93 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
             patch.put("tags", JSONArray(newTags))
         }
         return patch
+    }
+
+    fun updateAssistantDraft(text: String) {
+        assistantDraft = text
+    }
+
+    fun toggleAssistantExpanded() {
+        assistantExpanded = !assistantExpanded
+    }
+
+    fun clearAssistantHistory() {
+        assistantMessages = emptyList()
+        assistantExpanded = false
+    }
+
+    fun sendAssistantMessage(rawText: String = assistantDraft) {
+        val clean = rawText.trim()
+        if (clean.isEmpty() || assistantBusy) return
+        val prior = assistantMessages.takeLast(10)
+        assistantMessages = assistantMessages + AssistantTurn("user", clean)
+        assistantDraft = ""
+        assistantExpanded = true
+        assistantBusy = true
+        viewModelScope.launch {
+            try {
+                val historyArr = JSONArray()
+                prior.forEach { turn ->
+                    historyArr.put(JSONObject().put("role", turn.role).put("content", turn.content))
+                }
+                val payload = JSONObject()
+                    .put("message", clean)
+                    .put("history", historyArr)
+                    .put("timezone", TimeZone.getDefault().id)
+                    .put("current_page", page)
+                    .put("today_day", todayDay)
+                val res = JSONObject(Api.request("/assistant/chat", "POST", payload))
+                val reply = res.optString("reply", "已处理完成。")
+                val receipts = mutableListOf<String>()
+                val actArr = res.optJSONArray("actions_executed")
+                if (actArr != null) {
+                    for (i in 0 until actArr.length()) {
+                        val lbl = actArr.optJSONObject(i)?.optString("label").orEmpty()
+                        if (lbl.isNotBlank()) receipts.add(lbl)
+                    }
+                }
+                val suggestions = res.optJSONArray("suggestions")?.strings().orEmpty()
+                assistantMessages = assistantMessages + AssistantTurn("assistant", reply, receipts, suggestions)
+                if (res.optBoolean("workspace_mutated", false)) {
+                    loadWorkspaceAll()
+                    if (receipts.isNotEmpty()) notice = receipts.first()
+                }
+                val cmds = res.optJSONArray("client_commands")
+                if (cmds != null) {
+                    for (i in 0 until cmds.length()) {
+                        val cmd = cmds.optJSONObject(i) ?: continue
+                        when (cmd.optString("type")) {
+                            "start_focus" -> startFocus(
+                                taskId = cmd.optString("task_id").takeIf { it.isNotBlank() },
+                                title = cmd.optString("title", "沉浸专注"),
+                                plannedMinutes = cmd.optInt("planned_minutes", 25).coerceIn(5, 120)
+                            )
+                            "navigate" -> {
+                                val target = cmd.optString("page")
+                                if (target.isNotBlank() && target != page) requestNavigate(target)
+                            }
+                            "open_tool" -> when (cmd.optString("tool")) {
+                                "quick_add" -> openQuickAdd(todayDay)
+                                "insights" -> openWeeklyReview()
+                                "disruption" -> openDisruptionDialog()
+                                "voice" -> openVoiceStudio("inbox")
+                                "timetable" -> openScheduleImportDialog()
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                assistantMessages = assistantMessages + AssistantTurn(
+                    role = "assistant",
+                    content = "连接小序时遇到一点小状况：${e.message ?: "请求失败"}，请稍后再试。",
+                    suggestions = listOf("总结今日待办与重点")
+                )
+            } finally {
+                assistantBusy = false
+            }
+        }
     }
 
     private fun execute(retryable: Boolean = true, action: suspend () -> Unit) {

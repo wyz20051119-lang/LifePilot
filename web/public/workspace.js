@@ -112,7 +112,7 @@ function entries(state, day) {
   return [...fixed, ...tasks].sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
 }
 
-export function todayPage({ state, esc, icon, disabled, date }) {
+export function todayPage({ state, esc, icon, disabled, date, assistantMarkup = '' }) {
   const day = state.todayDay, now = new Date(), schedule = entries(state, day);
   const pending = state.tasks.filter(t => taskMatchesStatus(t, 'pending', now));
   const completed = state.tasks.filter(t => t.completed_at && dayKey(t.completed_at) === day).length;
@@ -122,21 +122,35 @@ export function todayPage({ state, esc, icon, disabled, date }) {
   first.sort((a, b) => (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size));
   const dayStart = new Date(`${day}T00:00`).getTime(), dayEnd = new Date(`${shiftDay(day, 1)}T00:00`).getTime();
   const plannedMinutes = schedule.filter(t => t.kind === 'task' && !t.done).reduce((sum, t) => sum + (Math.min(new Date(t.end_at).getTime(), dayEnd) - Math.max(new Date(t.start_at).getTime(), dayStart)) / 60000, 0);
-  return `<div class="daily-layout"><section class="today-hero panel" aria-labelledby="today-title">
+  const dayTotal = pending.length + completed;
+  const dayRatio = dayTotal ? completed / dayTotal : 0;
+  return `${assistantMarkup}<div class="daily-layout"><section class="today-hero panel" aria-labelledby="today-title">
     <div class="home-overview-head">
       <div><h1 id="today-title">${day === dayKey(now) ? '今天的安排' : `${friendlyDay(day)}的安排`}</h1><p><time datetime="${day}">${friendlyDay(day)}</time>${schedule.length ? ` · 待办计划约 ${Math.round(plannedMinutes)} 分钟` : ''}</p></div>
       <div class="home-overview-actions">
         <button type="button" class="icon-button" data-action="workspace-search" aria-label="搜索工作空间" ${disabled()}>${icon('search')}</button>
         <button type="button" class="icon-button" data-action="refresh" aria-label="刷新数据" ${disabled()}>${icon('refresh')}</button>
+        <div class="sakuga-liquid-create">
+          <button type="button" class="button sakuga-liquid-trigger" data-liquid-create-trigger aria-expanded="false" aria-haspopup="menu" ${disabled()}>✦ 速创</button>
+          <div class="sakuga-liquid-menu" role="menu" aria-label="灵感速创菜单">
+            <div class="sakuga-liquid-menu-head"><span>灵感速创菜单</span><small>5 项直达</small></div>
+            <button type="button" class="sakuga-liquid-row" role="menuitem" data-action="quick-add"><i class="sakuga-liquid-badge yellow" aria-hidden="true">${icon('tasks', 16)}</i><span><strong>快速记任务</strong><small>秒建待办与截止时间</small></span></button>
+            <button type="button" class="sakuga-liquid-row" role="menuitem" data-action="add-event" data-day="${day}"><i class="sakuga-liquid-badge sky" aria-hidden="true">${icon('calendar', 16)}</i><span><strong>添加固定日程</strong><small>课程、会议或固定占位</small></span></button>
+            <button type="button" class="sakuga-liquid-row" role="menuitem" data-action="open-voice"><i class="sakuga-liquid-badge pink" aria-hidden="true">${icon('mic', 16)}</i><span><strong>语音随口记</strong><small>3D 声波球实时转写整理</small></span></button>
+            <button type="button" class="sakuga-liquid-row" role="menuitem" data-action="open-disruption"><i class="sakuga-liquid-badge peach" aria-hidden="true">${icon('bolt', 16)}</i><span><strong>突发一键重排</strong><small>一句话生成双策略方案</small></span></button>
+            <button type="button" class="sakuga-liquid-row" role="menuitem" data-action="open-timetable"><i class="sakuga-liquid-badge mint" aria-hidden="true">${icon('scan', 16)}</i><span><strong>拍课表导入</strong><small>OCR 识图批量写入周日历</small></span></button>
+          </div>
+        </div>
         <button type="button" class="button home-primary" data-action="quick-add" ${disabled()}>${icon('plus')}快速新增</button>
       </div>
     </div>
-    <div class="overview-strip"><button data-action="nav" data-page="tasks" data-filter="pending" ${disabled()}><span>${icon('tasks')}待办任务</span><strong>${pending.length}<small> 件</small></strong></button><button data-action="nav" data-page="calendar" data-day="${day}" ${disabled()}><span>${icon('calendar')}当日安排</span><strong>${schedule.length}<small> 项</small></strong></button><div><span>${icon('check')}当日完成</span><strong data-today-completed>${completed}</strong></div><button data-action="nav" data-page="tasks" data-filter="overdue" ${disabled()}><span>${icon('clock')}已经逾期</span><strong class="${overdue ? 'warm-text' : ''}">${overdue}<small> 件</small></strong></button></div></section>
+    <div class="overview-strip"><button data-action="nav" data-page="tasks" data-filter="pending" ${disabled()}><span>${icon('tasks')}待办任务</span><strong>${pending.length}<small> 件</small></strong></button><button data-action="nav" data-page="calendar" data-day="${day}" ${disabled()}><span>${icon('calendar')}当日安排</span><strong>${schedule.length}<small> 项</small></strong></button><div><span>${icon('check')}当日完成</span><strong data-today-completed>${completed}</strong></div><button data-action="nav" data-page="tasks" data-filter="overdue" ${disabled()}><span>${icon('clock')}已经逾期</span><strong class="${overdue ? 'warm-text' : ''}">${overdue}<small> 件</small></strong></button></div>
+    <div class="sakuga-storm-wrap" data-storm-ratio="${dayRatio}"><div class="sakuga-storm-head"><span>今日推进风暴进度</span><strong>${dayTotal ? `${Math.round(dayRatio * 100)}%（${completed} / ${dayTotal}）` : '待开启'}</strong></div><div class="sakuga-storm-track" role="progressbar" aria-label="今日推进风暴进度" aria-valuemin="0" aria-valuemax="${dayTotal}" aria-valuenow="${completed}"><span></span></div></div></section>
     <section class="panel daily-schedule" aria-labelledby="timeline-title"><div class="section-title"><h2 id="timeline-title">当日时间线</h2><div class="home-timeline-actions"><button type="button" class="text-button" data-action="plan-day" ${disabled()}>安排这一天</button><button type="button" id="today-date" class="button secondary compact-date" aria-label="查看日期" aria-describedby="timeline-selected-date" aria-haspopup="dialog" aria-controls="timeline-date-dialog" data-action="timeline-date" ${disabled()}>${icon('calendar', 16)}<time id="timeline-selected-date" datetime="${day}">${day.replaceAll('-', '/')}</time></button></div></div>
       <div class="home-card-body">
       ${state.plans.confirmed?.is_stale ? `<div class="plan-warning">计划有待更新。时间线展示上次确认的安排。<button class="text-button" data-action="nav" data-page="plans" ${disabled()}>查看调整</button></div>` : ''}
       ${schedule.length ? `<ol class="day-timeline">${schedule.map(item => `<li class="${item.done ? 'completed' : ''}"><time>${timeLabel(item.start_at, day)}<small>${timeLabel(item.end_at, day)}</small></time><span class="timeline-node ${item.kind}"></span><button data-action="${item.kind === 'event' ? 'open-event' : 'task'}" data-id="${item.id}" ${disabled()}><strong>${esc(item.title)}</strong><small>${item.kind === 'event' ? '固定日程' : item.done ? '已完成' : '已确认安排'}${item.location ? ` · ${esc(item.location)}` : ''}</small></button></li>`).join('')}</ol>` : `<div class="day-empty">${icon('calendar', 32)}<h3>时间还留着空白</h3><p>添加固定日程，或为待办生成一份安排。</p><button class="button secondary" data-action="add-event" data-day="${day}" ${disabled()}>添加日程</button></div>`}</div></section>
-    <section class="panel priority-panel" aria-labelledby="priority-title"><div class="section-title"><h2 id="priority-title">优先任务</h2><button class="text-button" data-action="nav" data-page="tasks" ${disabled()}>全部${icon('arrow', 14)}</button></div><div class="home-card-body priority-order">${first.length ? first.map(t => `<article class="priority-task" data-priority-id="${t.id}"><button class="check-button" data-action="toggle" data-id="${t.id}" aria-label="标记完成：${esc(t.title)}" ${disabled()}></button><button class="priority-open" data-action="task" data-id="${t.id}" ${disabled()}><strong>${esc(t.title)}</strong><small>${t.deadline ? esc(date(t.deadline)) : '暂未设置截止'}${t.duration_minutes ? ` · ${t.duration_minutes} 分钟` : ''}</small></button>${t.priority === 'high' ? '<span class="priority-dot" title="高优先级"></span>' : ''}${first.length > 1 ? `<button type="button" class="priority-grip icon-button" data-priority-grip aria-label="调整顺序：${esc(t.title)}" title="拖动或按方向键调整顺序" ${disabled()}>${icon('grip', 15)}</button>` : ''}</article>`).join('') : '<p class="plan-hint">没有待办事项。享受这份轻松吧。</p>'}</div></section></div>
+    <section class="panel priority-panel" aria-labelledby="priority-title"><div class="section-title"><h2 id="priority-title">优先任务</h2><button class="text-button" data-action="nav" data-page="tasks" ${disabled()}>全部${icon('arrow', 14)}</button></div><div class="home-card-body priority-order">${first.length ? first.map(t => `<article class="priority-task" data-priority-id="${t.id}"><button class="check-button" data-action="toggle" data-id="${t.id}" aria-label="标记完成：${esc(t.title)}" ${disabled()}></button><button class="priority-open" data-action="task" data-id="${t.id}" ${disabled()}>${t.priority === 'high' ? '<span class="sakuga-urgent-pill" aria-hidden="true">急</span>' : ''}<strong>${esc(t.title)}</strong><small>${t.deadline ? esc(date(t.deadline)) : '暂未设置截止'}${t.duration_minutes ? ` · ${t.duration_minutes} 分钟` : ''}</small></button>${first.length > 1 ? `<button type="button" class="priority-grip icon-button" data-priority-grip aria-label="调整顺序：${esc(t.title)}" title="拖动或按方向键调整顺序" ${disabled()}>${icon('grip', 15)}</button>` : ''}</article>`).join('') : '<p class="plan-hint">没有待办事项。享受这份轻松吧。</p>'}</div></section></div>
     `;
 }
 

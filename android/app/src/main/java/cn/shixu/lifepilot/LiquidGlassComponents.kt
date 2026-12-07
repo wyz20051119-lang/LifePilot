@@ -24,7 +24,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -373,8 +376,10 @@ object LifePilotIcons {
 }
 
 /**
- * Native Android 13+ (API 33+) AGSL GPU Shader rendering iOS 26 Liquid Glass sculptural fluid waves,
- * caustic refraction ridges, and pearlescent fog-blue / ice-silver light dispersion.
+ * Sakuga Cel-Shaded Candy Metaballs + Living Manga Halftone AGSL Shader (Android 13–16 GPU).
+ * Synchronized 100% with Web Option A:
+ * - Metaballs field inspired by paper-design/shaders (Apache-2.0)
+ * - Living Manga Halftone Dot Field inspired by atom63/halftone-animation (MIT)
  */
 private const val IOS_LIQUID_FLUID_AGSL = """
 uniform float2 resolution;
@@ -383,65 +388,74 @@ uniform float2 shift;
 uniform float darkMode;
 uniform float intensity;
 
-float waveLayer(float2 p, float t) {
-    float v = 0.0;
-    v += sin(p.x * 2.15 + t * 0.55 + cos(p.y * 1.7 - t * 0.35)) * 0.50;
-    v += cos(p.y * 2.45 - t * 0.42 + sin(p.x * 1.9 + t * 0.28)) * 0.34;
-    v += sin((p.x + p.y) * 1.85 + t * 0.32) * 0.22;
-    return v;
+float metaballShape(float2 uv, float2 center, float power) {
+    float s = 0.52 * length(uv - center);
+    s = 1.0 - clamp(s, 0.0, 1.0);
+    return pow(s, power);
 }
 
 half4 main(float2 fragCoord) {
-    float2 uv = fragCoord / max(resolution, float2(1.0, 1.0));
-    float aspect = resolution.x / max(resolution.y, 1.0);
-    float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5) * 1.55 + shift;
+    float2 res = max(resolution, float2(1.0, 1.0));
+    float2 uv = fragCoord / res;
+    float aspect = res.x / res.y;
+    float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5) + shift * 0.35;
+    float t = time * 0.28 * max(intensity, 0.5);
 
-    float t = time * 0.65;
-    // Two-stage fluid domain warp for silky liquid-glass folds
-    float w1 = waveLayer(p, t);
-    float2 warp = float2(
-        sin(p.y * 2.2 + w1 * 1.55 + t * 0.35),
-        cos(p.x * 2.0 - w1 * 1.45 - t * 0.30)
-    ) * (0.28 * intensity);
-    float w2 = waveLayer(p + warp, t * 1.12);
+    // 6 drifting cel-shaded candy metaballs
+    float2 c0 = float2(-0.46 + sin(t * 0.85) * 0.14,  0.26 + cos(t * 0.72) * 0.12);
+    float2 c1 = float2( 0.48 + cos(t * 0.78) * 0.14, -0.24 + sin(t * 0.88) * 0.12);
+    float2 c2 = float2(-0.18 + cos(t * 0.65) * 0.18, -0.34 + sin(t * 0.62) * 0.14);
+    float2 c3 = float2( 0.24 + sin(t * 0.72) * 0.16,  0.34 + cos(t * 0.68) * 0.12);
+    float2 c4 = float2( 0.02 + sin(t * 0.55) * 0.20,  0.04 + cos(t * 0.58) * 0.18);
+    float2 c5 = float2(-0.56 + cos(t * 0.60) * 0.12, -0.28 + sin(t * 0.74) * 0.14);
 
-    float fold = clamp(0.5 + 0.46 * w2, 0.0, 1.0);
-    // Crisp luminous caustic highlight ridges (iOS 26 fluid glass ribbon gleam)
-    float caustic = pow(clamp(1.0 - abs(w2 * 1.15 - 0.14), 0.0, 1.0), 5.0);
-    float caustic2 = pow(clamp(1.0 - abs(w1 * 1.05 + 0.22), 0.0, 1.0), 6.0);
+    float s0 = smoothstep(0.0, 1.0, metaballShape(p, c0, 7.2));
+    float s1 = smoothstep(0.0, 1.0, metaballShape(p, c1, 7.6));
+    float s2 = smoothstep(0.0, 1.0, metaballShape(p, c2, 8.2));
+    float s3 = smoothstep(0.0, 1.0, metaballShape(p, c3, 7.8));
+    float s4 = smoothstep(0.0, 1.0, metaballShape(p, c4, 8.8));
+    float s5 = smoothstep(0.0, 1.0, metaballShape(p, c5, 8.0));
 
-    // Subtle organic volumetric light orbs
-    float2 orbA = float2(-0.48 + shift.x * 0.8 + sin(t * 0.4) * 0.10, 0.34 + shift.y * 0.7 + cos(t * 0.35) * 0.08);
-    float2 orbB = float2(0.54 - shift.x * 0.7 + cos(t * 0.32) * 0.09, -0.26 - shift.y * 0.6 + sin(t * 0.42) * 0.08);
-    float glowA = exp(-dot(p - orbA, p - orbA) * 1.45);
-    float glowB = exp(-dot(p - orbB, p - orbB) * 1.65);
+    // Light Sakuga candy pastel palette vs Midnight Manga dark palette
+    float3 b0 = mix(float3(0.816, 0.796, 1.000), float3(0.240, 0.204, 0.540), darkMode); // Lavender
+    float3 b1 = mix(float3(1.000, 0.800, 0.902), float3(0.460, 0.165, 0.380), darkMode); // Sakura
+    float3 b2 = mix(float3(0.761, 0.961, 0.847), float3(0.145, 0.340, 0.320), darkMode); // Mint
+    float3 b3 = mix(float3(0.761, 0.902, 1.000), float3(0.155, 0.275, 0.480), darkMode); // Sky
+    float3 b4 = mix(float3(1.000, 0.941, 0.690), float3(0.350, 0.280, 0.190), darkMode); // Lemon
+    float3 b5 = mix(float3(0.875, 0.839, 1.000), float3(0.290, 0.220, 0.520), darkMode); // Periwinkle
 
-    // Light palette: Sakuga Anime Paper (#F7F6FC) + soft lavender (#DCD8FF) + subtle sakura mist (#FFD9EC)
-    float3 lightBase = float3(0.969, 0.965, 0.988);
-    float3 lightMid  = float3(0.910, 0.898, 0.988);
-    float3 lightDeep = float3(0.790, 0.770, 0.985);
-    float3 lightAqua = float3(0.992, 0.878, 0.942);
-    float3 lightSpec = float3(1.000, 1.000, 1.000);
+    float totalShape = s0 + s1 + s2 + s3 + s4 + s5;
+    float3 totalCol = (b0 * s0 + b1 * s1 + b2 * s2 + b3 * s3 + b4 * s4 + b5 * s5) / max(totalShape, 0.0001);
 
-    float3 colLight = mix(lightBase, lightMid, smoothstep(0.18, 0.86, fold));
-    colLight = mix(colLight, lightDeep, clamp(glowA * 0.36 + (1.0 - fold) * 0.14, 0.0, 0.45));
-    colLight = mix(colLight, lightAqua, clamp(glowB * 0.42 + caustic2 * 0.25, 0.0, 0.40));
-    colLight = mix(colLight, lightSpec, clamp(caustic * 0.50 + glowB * 0.20, 0.0, 0.65));
+    // Razor-sharp cel-shaded metaball body + crisp comic ink contour + inner cel highlight
+    float bodyMask = smoothstep(0.420, 0.427, totalShape);
+    float rimOuter = smoothstep(0.398, 0.405, totalShape);
+    float outlineMask = clamp(rimOuter - bodyMask, 0.0, 1.0);
+    float innerHi = smoothstep(0.730, 0.742, totalShape);
 
-    // Dark palette: Midnight Manga Indigo (#12102B) + violet glow (#3A337A) + sakura highlight
-    float3 darkBase = float3(0.071, 0.063, 0.169);
-    float3 darkMid  = float3(0.118, 0.102, 0.282);
-    float3 darkDeep = float3(0.227, 0.200, 0.478);
-    float3 darkAqua = float3(0.420, 0.165, 0.365);
-    float3 darkSpec = float3(0.722, 0.702, 1.000);
+    float3 paper = mix(float3(0.969, 0.965, 0.988), float3(0.071, 0.063, 0.169), darkMode);
+    float3 inkCol = mix(float3(0.353, 0.310, 0.847), float3(0.722, 0.702, 1.000), darkMode);
 
-    float3 colDark = mix(darkBase, darkMid, smoothstep(0.15, 0.85, fold));
-    colDark = mix(colDark, darkDeep, clamp(glowA * 0.65 + (1.0 - fold) * 0.20, 0.0, 0.72));
-    colDark = mix(colDark, darkAqua, clamp(glowB * 0.52 + caustic2 * 0.32, 0.0, 0.55));
-    colDark = mix(colDark, darkSpec, clamp(caustic * 0.34, 0.0, 0.42));
+    float3 celFill = mix(totalCol, mix(totalCol, float3(1.0), 0.38), innerHi * (1.0 - darkMode * 0.65) * 0.60);
+    float3 color = mix(paper, celFill, bodyMask * 0.94);
+    color = mix(color, inkCol, outlineMask * mix(0.55, 0.65, darkMode));
 
-    float3 finalColor = mix(colLight, colDark, darkMode);
-    return half4(finalColor, 1.0);
+    // Ultra-crisp high-PPI Living Manga Halftone Screentone Dot Grid
+    float grid = max(20.0, min(res.x, res.y) * 0.021);
+    float2 cellCoord = fragCoord / grid;
+    float2 cellUv = fract(cellCoord) - 0.5;
+    float2 cellNorm = (floor(cellCoord) + 0.5) * grid / res;
+
+    float wA = sin(cellNorm.x * 5.2 + t * 1.45 + cos(cellNorm.y * 4.4 - t * 1.05));
+    float wB = cos(cellNorm.y * 6.0 - t * 1.15 + sin(cellNorm.x * 3.8 + t * 0.80));
+    float field = clamp(0.5 + 0.28 * wA + 0.22 * wB, 0.0, 1.0);
+
+    float dotR = mix(0.055, 0.20, field) + bodyMask * 0.065;
+    float dotMask = 1.0 - smoothstep(dotR - 0.018, dotR + 0.014, length(cellUv));
+    float dotAlpha = mix(0.22, 0.28, darkMode) * (0.48 + 0.52 * field + bodyMask * 0.35);
+    color = mix(color, inkCol, dotMask * clamp(dotAlpha, 0.0, 0.42));
+
+    return half4(color, 1.0);
 }
 """
 
@@ -556,6 +570,10 @@ private fun LiquidFluidWallpaperCanvas(
 
     if (runtimeShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val shaderBrush = remember(runtimeShader) { ShaderBrush(runtimeShader) }
+        val inkColor = if (glass.isDark) SakugaColors.Shade else SakugaColors.Ink
+        val motifColors = remember {
+            listOf(SakugaColors.Accent, SakugaColors.Line, Color(0xFFFFE77A), Color(0xFF7FE8A2), Color(0xFF74C9FF))
+        }
         Canvas(modifier = modifier.fillMaxSize()) {
             runtimeShader.setFloatUniform("resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             runtimeShader.setFloatUniform("time", elapsedSeconds)
@@ -563,6 +581,52 @@ private fun LiquidFluidWallpaperCanvas(
             runtimeShader.setFloatUniform("darkMode", darkFraction)
             runtimeShader.setFloatUniform("intensity", intensity)
             drawRect(brush = shaderBrush)
+
+            // Drifting cel-shaded pop-art manga sparkles (✦ / ○ / △) matching Web Option A!
+            val w = size.width
+            val h = size.height
+            val motifAlpha = if (glass.isDark) 0.42f else 0.62f
+            for (i in 0 until 12) {
+                val seedX = (i * 0.173f + 0.07f) % 1f
+                val seedY = (i * 0.291f + 0.11f) % 1f
+                val phase = i * 1.15f
+                val spd = 0.008f + (i % 5) * 0.004f
+                val px = ((seedX + sin(elapsedSeconds * 0.35f + phase) * 0.03f + 1f) % 1f) * w
+                val py = ((seedY - elapsedSeconds * spd + 10f) % 1f) * h
+                val sz = (7f + (i % 4) * 3.2f).dp.toPx() * (0.85f + 0.18f * sin(elapsedSeconds * 1.8f + phase))
+                val col = motifColors[i % motifColors.size].copy(alpha = motifAlpha)
+                val strokeCol = inkColor.copy(alpha = motifAlpha)
+                when (i % 3) {
+                    0 -> {
+                        val star = Path().apply {
+                            for (k in 0 until 8) {
+                                val a = (k / 8f) * (2f * PI.toFloat())
+                                val r = if (k % 2 == 0) sz else sz * 0.28f
+                                val sx = px + cos(a) * r
+                                val sy = py + sin(a) * r
+                                if (k == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                            }
+                            close()
+                        }
+                        drawPath(star, color = col)
+                        drawPath(star, color = strokeCol, style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round))
+                    }
+                    1 -> {
+                        drawCircle(color = strokeCol, radius = sz * 0.68f, center = Offset(px, py), style = Stroke(width = 1.5.dp.toPx()))
+                        drawCircle(color = col, radius = sz * 0.22f, center = Offset(px - sz * 0.18f, py - sz * 0.18f))
+                    }
+                    else -> {
+                        val tri = Path().apply {
+                            moveTo(px, py - sz * 0.78f)
+                            lineTo(px + sz * 0.72f, py + sz * 0.56f)
+                            lineTo(px - sz * 0.72f, py + sz * 0.56f)
+                            close()
+                        }
+                        drawPath(tri, color = col)
+                        drawPath(tri, color = strokeCol, style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round))
+                    }
+                }
+            }
         }
     } else {
         // Graceful Canvas fluid fallback for Android 8–12
@@ -709,7 +773,7 @@ fun GlassCard(
 }
 
 /**
- * Circular crystal iOS 26 Liquid Glass icon button with gelatinous touch illumination.
+ * Circular cel-shaded icon button powered by #1-266 Impact Button VFX (anticipation ticks + impact burst).
  */
 @Composable
 fun GlassIconCircleButton(
@@ -721,11 +785,13 @@ fun GlassIconCircleButton(
     size: Dp = 40.dp
 ) {
     val glass = LocalGlassPalette.current
+    val vfx = LocalSakugaVfx.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && enabled) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
         label = "circleBtnScale"
     )
     val pressGlow by animateFloatAsState(
@@ -733,9 +799,15 @@ fun GlassIconCircleButton(
         animationSpec = tween(140),
         label = "circleBtnGlow"
     )
+    LaunchedEffect(pressed) {
+        if (pressed && enabled && bounds.width > 0f) {
+            vfx.emitButtonTicks(bounds.center.x, bounds.top)
+        }
+    }
 
     Box(
         modifier = modifier
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
             .size(size)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .iosLiquidGlassSurface(
@@ -744,7 +816,12 @@ fun GlassIconCircleButton(
                 elevation = if (glass.isDark) 8.dp else 5.dp,
                 pressGlow = pressGlow
             )
-            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null) {
+                if (bounds.width > 0f) {
+                    vfx.emitButtonImpact(bounds.center.x, bounds.center.y, bounds.width / 2f, bounds.height / 2f, "咔！")
+                }
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -794,7 +871,8 @@ fun GlassPrimaryButton(
 }
 
 /**
- * Crystal-clear iOS 26 Liquid Glass secondary capsule button.
+ * #1-266 Impact Button (secondary variant): every secondary button across the app fires
+ * anticipation ticks, cel-shaded squash-stretch rebound, and comic shards on release!
  */
 @Composable
 fun GlassSecondaryButton(
@@ -804,50 +882,14 @@ fun GlassSecondaryButton(
     selected: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
-    val glass = LocalGlassPalette.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.945f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "secBtnScale"
+    SakugaImpactButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        sfxText = if (selected) "定！" else "哒！",
+        filledPrimary = selected,
+        content = content
     )
-    val pressGlow by animateFloatAsState(
-        targetValue = if (pressed && enabled) 1f else 0f,
-        animationSpec = tween(140),
-        label = "secBtnGlow"
-    )
-    val fill = if (selected) {
-        if (glass.isDark) Color(0x529FC2E8) else Color(0xCCFFFFFF)
-    } else {
-        glass.dockFill
-    }
-
-    Box(
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.45f }
-            .iosLiquidGlassSurface(
-                cornerRadius = 999.dp,
-                fillColor = fill,
-                elevation = if (selected) 7.dp else 4.dp,
-                pressGlow = pressGlow
-            )
-            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        CompositionLocalProvider(
-            LocalContentColor provides if (selected) glass.fogBlueHover else glass.carbonInk,
-            LocalTextStyle provides MaterialTheme.typography.labelLarge
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                content = content
-            )
-        }
-    }
 }
 
 /**
@@ -1188,6 +1230,167 @@ data class SidebarToolAction(
     val activeDot: Boolean = false,
     val onClick: () -> Unit
 )
+
+/**
+ * Unified single cel-shaded vertical sidebar capsule combining core navigation tabs (with #1-147 Gooey Trail)
+ * and AI Copilot hairline tool entries inside one seamless container.
+ */
+@Composable
+fun GlassUnifiedSidebar(
+    items: List<DockNavItem>,
+    activeKey: String,
+    onSelect: (String) -> Unit,
+    tools: List<SidebarToolAction>,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassPalette.current
+    val activeIndex = items.indexOfFirst { it.key == activeKey }
+    val itemHeight = 46.dp
+    val itemGap = 2.dp
+    val step = itemHeight + itemGap
+    val targetY = if (activeIndex >= 0) step * activeIndex else 0.dp
+    val pillOffsetY by animateDpAsState(
+        targetValue = targetY,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 320f),
+        label = "unifiedDockPillY"
+    )
+    val travelStretch = (abs((pillOffsetY - targetY).value) / step.value).coerceIn(0f, 1f)
+    val infinite = rememberInfiniteTransition(label = "unifiedToolPulse")
+    val pulseAlpha by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "unifiedPulseAlpha"
+    )
+
+    Column(
+        modifier = modifier
+            .iosLiquidGlassSurface(
+                cornerRadius = 999.dp,
+                fillColor = glass.dockFill,
+                elevation = if (glass.isDark) 14.dp else 10.dp
+            )
+            .padding(horizontal = 7.dp, vertical = 9.dp)
+            .width(66.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (activeIndex >= 0) {
+                SakugaGooeyTrailLayer(
+                    leadOffsetDp = pillOffsetY,
+                    targetOffsetDp = targetY,
+                    vertical = true,
+                    color = glass.pillActiveFill,
+                    inkColor = glass.rimTop,
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(y = pillOffsetY)
+                        .fillMaxWidth()
+                        .height(itemHeight)
+                        .graphicsLayer {
+                            scaleY = 1f + travelStretch * 0.25f
+                            scaleX = 1f - travelStretch * 0.12f
+                        }
+                        .iosLiquidGlassSurface(
+                            cornerRadius = 999.dp,
+                            fillColor = glass.pillActiveFill,
+                            elevation = if (glass.isDark) 6.dp else 5.dp,
+                            pressGlow = travelStretch * 0.6f
+                        )
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(itemGap)) {
+                items.forEach { item ->
+                    val selected = item.key == activeKey
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.12f else 1f,
+                        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
+                        label = "unifiedIconScale"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = enabled) { onSelect(item.key) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = if (selected) Color.White else glass.carbonInk.copy(alpha = 0.80f),
+                            modifier = Modifier.size(19.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = item.label,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else glass.mutedInk,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(
+            color = glass.hairline,
+            thickness = 1.dp,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+
+        tools.forEach { tool ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = enabled, onClick = tool.onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            imageVector = tool.icon,
+                            contentDescription = tool.label,
+                            tint = if (tool.activeDot) glass.fogBlue else glass.carbonInk.copy(alpha = 0.80f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                        if (tool.activeDot) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = 3.dp, y = (-2).dp)
+                                    .size(6.dp)
+                                    .graphicsLayer { alpha = pulseAlpha }
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF34C759))
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tool.label,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = if (tool.activeDot) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (tool.activeDot) glass.fogBlue else glass.mutedInk,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * Secondary floating Liquid Glass AI Copilot tools capsule positioned below the main sidebar rail.

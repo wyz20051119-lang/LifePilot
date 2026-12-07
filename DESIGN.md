@@ -5,7 +5,7 @@
 拾序 LifePilot 面向移动终端与桌面协同场景，坚持**真实数据驱动、反幻觉证据锚定与人工最终确认**的设计底线：
 
 - **Android / 平板原生主端（v0.5.0）**：全面采用面向年轻群体的 **Sakuga 赛璐璐漫画描边体系（Manga-Pop Cel-Shaded）**——画纸白 `#F7F6FC`、深靛墨线 `#1D1A4A`（2.2–2.4dp 清晰硬描边）、动漫紫 `#5A4FD8`、薰衣草实体硬阴影 `#B8B3FF`、樱花粉激活胶囊 `#FF5FA8`，辅以青春糖果色任务砖块（`#FFE77A / #FFB8DB / #9BF2BA / #9EDBFF / #D3C4FF / #FFCB91`），并完整配套午夜靛紫深色模式（`#12102B` / `#1B1842`）。
-- **Web 整理工作台**：延续克制的冷感纸白 `#F2F4F6`、科技碳黑 `#101216` 与雾蓝 `#496481` 磨砂玻璃工作台风格（支持深浅色切换），聚焦桌面长文本整理与键盘高效操作。
+- **Web 整理工作台（v0.5.2 全量同步）**：已与 Android 原生端达成 **100% 视觉、动效与 AI 功能对齐**——全面启用 **Sakuga 赛璐璐描边色板**（`sakuga-theme.css`）、**2× 超清赛璐璐糖果融球 + 漫画网点动态背景**（`metaballs-cel.js`）、**全部 18 项 Motion Prompt 动效编号**（`sakuga-vfx.js` + `sakuga-motion.js`）、**统一连续单胶囊细线图标侧边栏 + 5 大 AI 助手弹层**（`sakuga-copilot.js`）、**赛璐璐快速新增工作台**，以及**总览页内嵌 DeepSeek 全站工具调用 AI 领航员「小序」**（`sakuga-assistant.js` + `backend/app/assistant.py`，借鉴 CopilotKit 三层动作回执架构），同时完整保留键盘快捷键、History API 路由与 `prefers-reduced-motion` 无障碍减弱动效。
 - **诚实与无障碍规范**：所有统计数字均来自后端真实记录；未确认字段绝不填造默认值；核心触控热区满足 Android 48dp / Web 44px；保留全部自动化测试语义标签（`testTag`）。
 
 ---
