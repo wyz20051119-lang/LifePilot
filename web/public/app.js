@@ -1208,6 +1208,12 @@ document.addEventListener('click', event => {
   else if (action === 'map-focus-stop') mapPlanner.focusStop(id);
   else if (action === 'map-fit-all') mapPlanner.fitAll();
   else if (action === 'map-open-selected-task') mapPlanner.openSelectedTask();
+  else if (action === 'map-locate-me') mapPlanner.locateMe({ silent: false, panTo: true }).then(() => mapPlanner.mountAndPlot());
+  else if (action === 'map-pick-origin') mapPlanner.togglePickOrigin();
+  else if (action === 'map-select-all') mapPlanner.selectAllStops(false);
+  else if (action === 'map-optimize-route') mapPlanner.optimizeRoute();
+  else if (action === 'map-apply-plan') mapPlanner.applyRoutePlan();
+  else if (action === 'map-reset-order') mapPlanner.resetOptimizedOrder();
   else if (action === 'timeline-date') openTimelineDate(state.todayDay);
   else if (action === 'switch-theme') revealTheme(button, () => {
     state.settings.dark = !state.settings.dark;
@@ -1498,6 +1504,9 @@ document.addEventListener('change', event => {
     mapPlanner.setIncludeBacklog(event.target.checked);
     render();
   }
+  if (event.target.dataset?.action === 'map-toggle-stop') {
+    mapPlanner.toggleStopCheck(event.target.dataset.id, event.target.checked);
+  }
 });
 
 document.addEventListener('paste', event => {
@@ -1612,7 +1621,7 @@ document.addEventListener('change', event => {
 copilot = createWebCopilot({ api, state, load, loadPlans, show, setNotice, render });
 assistant = createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon });
 mapPlanner = createMapPlanner({
-  api, state, esc, icon, disabled, heading, shiftDay, dayKey, updateTask, render, setNotice,
+  api, state, esc, icon, disabled, heading, shiftDay, dayKey, updateTask, loadPlans, render, setNotice,
   openTask: id => guardNavigation(() => run(() => openTask(id)))
 });
 mapPlanner.installAutocomplete();

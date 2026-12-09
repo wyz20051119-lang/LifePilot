@@ -18,9 +18,16 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from . import ocr
 from .database import connect
-from .llm_extractor import _env, _parse_json_payload, is_llm_configured
+from .llm_extractor import _env, _parse_json_payload, current_vision_model, is_llm_configured, is_vision_configured
 from .planning import current as current_confirmed_plan, lock as planning_lock, propose as propose_plan
 from .scheduling import time as parse_iso_utc
+from .timetable import (
+    BELL_PRESETS,
+    parse_schedule_file,
+    parse_schedule_text_enhanced,
+    parse_timetable_grid,
+    resolve_bell_schedule,
+)
 
 router = APIRouter()
 
@@ -67,6 +74,54 @@ def _call_chat_json(system_prompt: str, user_prompt: str, max_tokens: int = 1200
         'messages': [
             {'role': 'system', 'content': system_prompt},
             {'role': 'user', 'content': user_prompt},
+        ],
+    }
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(
+                endpoint,
+                headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            content = data['choices'][0]['message']['content']
+            parsed = _parse_json_payload(content)
+            return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _call_vision_json(
+    system_prompt: str,
+    user_text: str,
+    image_data: str,
+    image_mime: str,
+    max_tokens: int = 2000,
+) -> dict[str, Any] | None:
+    if not is_vision_configured() or not image_data:
+        return None
+    base_url = (_env('LLM_VISION_BASE_URL') or _env('LLM_BASE_URL')).rstrip('/')
+    endpoint = base_url if base_url.endswith('/chat/completions') else f'{base_url}/chat/completions'
+    api_key = _env('LLM_VISION_API_KEY') or _env('LLM_API_KEY')
+    model = current_vision_model()
+    if not (base_url and api_key and model):
+        return None
+    timeout = float(_env('LLM_TIMEOUT_SECONDS') or '30')
+    data_uri = f'data:{image_mime};base64,{image_data}'
+    payload = {
+        'model': model,
+        'temperature': 0.1,
+        'max_tokens': max_tokens,
+        'messages': [
+            {'role': 'system', 'content': system_prompt},
+            {
+                'role': 'user',
+                'content': [
+                    {'type': 'text', 'text': user_text},
+                    {'type': 'image_url', 'image_url': {'url': data_uri}},
+                ],
+            },
         ],
     }
     try:
@@ -622,6 +677,13 @@ def list_focus_sessions():
 # 4. Schedule / Timetable OCR Batch Import ("拍课表/会议表截图一键导入固定日程")
 # ---------------------------------------------------------------------------
 
+class PeriodSlotInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    period: int = Field(ge=1, le=20)
+    start: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=5)]
+    end: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=5)]
+
+
 class ScheduleImportRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     text: str = Field(default='', max_length=10000)
@@ -629,6 +691,10 @@ class ScheduleImportRequest(BaseModel):
     image_mime: Literal['image/jpeg', 'image/png', 'image/webp'] | None = None
     timezone: str = 'Asia/Shanghai'
     week_start: str | None = None  # YYYY-MM-DD (Monday of target week)
+    bell_preset: str | None = None
+    custom_periods: list[PeriodSlotInput] | None = None
+    target_week: int | None = Field(default=None, ge=1, le=30)
+    enhance_image: bool = True
 
     @field_validator('timezone')
     @classmethod
@@ -651,6 +717,22 @@ class ScheduleImportRequest(BaseModel):
         elif not self.text.strip():
             raise ValueError('请提供课表/日程文字或上传课表截图')
         return self
+
+
+class ScheduleFileImportRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=2000000)]
+    timezone: str = 'Asia/Shanghai'
+    week_start: str | None = None
+    bell_preset: str | None = None
+    custom_periods: list[PeriodSlotInput] | None = None
+    target_week: int | None = Field(default=None, ge=1, le=30)
+
+    @field_validator('timezone')
+    @classmethod
+    def check_tz(cls, v):
+        return _valid_tz(v)
 
 
 class BatchEventItem(BaseModel):
@@ -706,69 +788,7 @@ def _parse_schedule_text_rules(text: str, week_monday: date, tz: ZoneInfo) -> li
     return results
 
 
-@router.post('/calendar/import-image')
-def import_schedule_image(body: ScheduleImportRequest):
-    tz = ZoneInfo(body.timezone)
-    today_local = datetime.now(tz).date()
-    week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
-
-    ocr_text = None
-    ocr_engine = None
-    combined_text = body.text.strip()
-    if body.image_data:
-        ocr_text, ocr_engine = ocr.extract_text_from_image(body.image_data, body.image_mime)
-        if ocr_text:
-            combined_text = f'{combined_text}\n{ocr_text}'.strip() if combined_text else ocr_text
-
-    if not combined_text:
-        return {
-            'engine': f'ocr-empty-{ocr_engine or "none"}',
-            'ocr_text': ocr_text,
-            'ocr_engine': ocr_engine,
-            'events': [],
-            'notice': '未从图片中识别到清晰时间段文字，请换一张更清晰的课表/日程截图或直接贴入文字。',
-        }
-
-    extracted: list[dict[str, Any]] = []
-    engine = 'rules-schedule-ocr-v1' if ocr_text else 'rules-schedule-v1'
-    if is_llm_configured():
-        sys_prompt = (
-            '你是课表与固定日程结构化助手。从用户提供的课表/会议表 OCR 文字中提取所有固定时间段，返回严格 JSON：\n'
-            '{"events": [{"title": "课程/会议名(含教室)", "start_at": "ISO8601带时区", "end_at": "ISO8601带时区", "evidence": "对应原文"}]}\n'
-            '以给定的 week_monday 作为本周一（周一=+0天，周二=+1天…周日=+6天）映射到具体日期；只提取有明确起止时间的固定日程，严禁虚构。'
-        )
-        user_prompt = json.dumps(
-            {'week_monday': week_monday.isoformat(), 'timezone': body.timezone, 'text': combined_text},
-            ensure_ascii=False,
-        )
-        parsed = _call_chat_json(sys_prompt, user_prompt, max_tokens=1500)
-        if parsed and isinstance(parsed.get('events'), list):
-            for ev in parsed['events'][:30]:
-                if not isinstance(ev, dict):
-                    continue
-                t = str(ev.get('title') or '').strip()[:160]
-                s_raw, e_raw = ev.get('start_at'), ev.get('end_at')
-                if not (t and isinstance(s_raw, str) and isinstance(e_raw, str)):
-                    continue
-                try:
-                    s_dt = datetime.fromisoformat(s_raw)
-                    e_dt = datetime.fromisoformat(e_raw)
-                    if s_dt.tzinfo and e_dt.tzinfo and e_dt > s_dt:
-                        extracted.append({
-                            'title': t,
-                            'start_at': s_dt.isoformat(),
-                            'end_at': e_dt.isoformat(),
-                            'evidence': str(ev.get('evidence') or t)[:160],
-                        })
-                except ValueError:
-                    continue
-            if extracted:
-                engine = 'llm-schedule-ocr-v1' if ocr_text else 'llm-schedule-v1'
-
-    if not extracted:
-        extracted = _parse_schedule_text_rules(combined_text, week_monday, tz)
-
-    # Check conflicts with existing fixed events
+def _attach_conflicts(extracted: list[dict[str, Any]]) -> None:
     with connect() as conn:
         for ev in extracted:
             s_dt = datetime.fromisoformat(ev['start_at'])
@@ -779,12 +799,186 @@ def import_schedule_image(body: ScheduleImportRequest):
             ).fetchone()
             ev['conflict_with'] = clash['title'] if clash else None
 
+
+def _normalize_llm_events(parsed: dict[str, Any] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not parsed or not isinstance(parsed.get('events'), list):
+        return out
+    for ev in parsed['events'][:40]:
+        if not isinstance(ev, dict):
+            continue
+        t = str(ev.get('title') or '').strip()[:160]
+        s_raw, e_raw = ev.get('start_at'), ev.get('end_at')
+        if not (t and isinstance(s_raw, str) and isinstance(e_raw, str)):
+            continue
+        try:
+            s_dt = datetime.fromisoformat(s_raw)
+            e_dt = datetime.fromisoformat(e_raw)
+            if s_dt.tzinfo and e_dt.tzinfo and e_dt > s_dt:
+                out.append({
+                    'title': t,
+                    'start_at': s_dt.isoformat(),
+                    'end_at': e_dt.isoformat(),
+                    'evidence': str(ev.get('evidence') or t)[:160],
+                })
+        except ValueError:
+            continue
+    return out
+
+
+@router.get('/calendar/bell-presets')
+def list_bell_presets():
+    return {
+        'presets': list(BELL_PRESETS.values()),
+        'vision_enabled': is_vision_configured(),
+        'ocr_engine': ocr.available_ocr_engine(),
+    }
+
+
+@router.post('/calendar/import-file')
+def import_schedule_file(body: ScheduleFileImportRequest):
+    tz = ZoneInfo(body.timezone)
+    today_local = datetime.now(tz).date()
+    week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
+    custom_list = [p.model_dump() for p in body.custom_periods] if body.custom_periods else None
+    period_schedule = resolve_bell_schedule(body.bell_preset, custom_list)
+
+    extracted, engine = parse_schedule_file(
+        body.filename,
+        body.content,
+        week_monday,
+        tz,
+        period_schedule,
+        target_week=body.target_week,
+    )
+    _attach_conflicts(extracted)
     return {
         'engine': engine,
-        'ocr_text': ocr_text,
+        'ocr_text': None,
+        'ocr_engine': None,
+        'events': extracted,
+        'notice': (
+            f'从文件「{body.filename}」精准解析出 {len(extracted)} 条课程/日程，可直接核对编辑后导入。'
+            if extracted else f'未在「{body.filename}」中匹配到目标周次的课程，请检查周次筛选或文件格式（支持 .ics / .csv / .wakeup_schedule）。'
+        ),
+    }
+
+
+@router.post('/calendar/import-image')
+def import_schedule_image(body: ScheduleImportRequest):
+    tz = ZoneInfo(body.timezone)
+    today_local = datetime.now(tz).date()
+    week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
+    custom_list = [p.model_dump() for p in body.custom_periods] if body.custom_periods else None
+    period_schedule = resolve_bell_schedule(body.bell_preset, custom_list)
+
+    extracted: list[dict[str, Any]] = []
+    engine = 'rules-schedule-v1'
+    ocr_text = None
+    ocr_engine = None
+    grid_summary = ''
+    grid_events: list[dict[str, Any]] = []
+
+    # Tier 1 (Plan A): Direct Vision Multimodal LLM on timetable image
+    if body.image_data and is_vision_configured():
+        vision_sys = (
+            '你是高校二维课表视觉解析专家。请直接观察课表图片中的「表头星期列」与「左侧节次/时间行」，'
+            '结合给定的作息节次表 period_schedule 与 week_monday（周一=+0天…周日=+6天），提取所有课程并输出严格 JSON：\n'
+            '{"events": [{"title": "课程名 教室", "start_at": "ISO8601带时区", "end_at": "ISO8601带时区", "evidence": "周几 第X-Y节 原文"}]}\n'
+            '如果提供了 target_week，请过滤掉单双周或周次范围不包含 target_week 的课程；严禁虚构图中没有的课程。'
+        )
+        vision_user = json.dumps(
+            {
+                'week_monday': week_monday.isoformat(),
+                'timezone': body.timezone,
+                'target_week': body.target_week,
+                'period_schedule': period_schedule,
+                'extra_text': body.text.strip(),
+            },
+            ensure_ascii=False,
+        )
+        parsed = _call_vision_json(vision_sys, vision_user, body.image_data, body.image_mime, max_tokens=2200)
+        extracted = _normalize_llm_events(parsed)
+        if extracted:
+            engine = 'vision-schedule-v1'
+
+    # Tier 2 (Plan E + Plan B): Enhanced Image Preprocessing + 2D RapidOCR Grid Reconstruction
+    combined_text = body.text.strip()
+    if body.image_data and not extracted:
+        boxes, img_size, ocr_text, ocr_engine = ocr.extract_boxes_from_image(
+            body.image_data,
+            body.image_mime,
+            enhance_timetable=body.enhance_image,
+        )
+        if boxes:
+            grid_events, grid_summary = parse_timetable_grid(
+                boxes,
+                img_size,
+                week_monday,
+                tz,
+                period_schedule,
+                target_week=body.target_week,
+            )
+        if ocr_text:
+            combined_text = f'{combined_text}\n{ocr_text}'.strip() if combined_text else ocr_text
+
+    if not extracted and not combined_text and not grid_events:
+        return {
+            'engine': f'ocr-empty-{ocr_engine or "none"}',
+            'ocr_text': ocr_text,
+            'ocr_engine': ocr_engine,
+            'events': [],
+            'notice': '未从图片中识别到清晰文字，请换一张更清晰的课表截图、直接导入 .ics/.csv 文件，或粘贴课表文字。',
+        }
+
+    # Tier 3: Text LLM assisted by 2D-reconstructed grid cells (much more accurate than flat OCR text)
+    if not extracted and is_llm_configured():
+        sys_prompt = (
+            '你是课表与固定日程结构化助手。请结合给定的作息节次表 period_schedule 与 week_monday（周一=+0天…周日=+6天），'
+            '从二维网格还原结果或 OCR 文字中提取所有固定课程/日程，返回严格 JSON：\n'
+            '{"events": [{"title": "课程/会议名(含教室)", "start_at": "ISO8601带时区", "end_at": "ISO8601带时区", "evidence": "对应原文"}]}\n'
+            '只提取有明确星期与时间/节次的固定日程，严禁虚构。'
+        )
+        user_prompt = json.dumps(
+            {
+                'week_monday': week_monday.isoformat(),
+                'timezone': body.timezone,
+                'target_week': body.target_week,
+                'period_schedule': period_schedule,
+                'grid_cells': grid_summary,
+                'raw_text': combined_text,
+            },
+            ensure_ascii=False,
+        )
+        parsed = _call_chat_json(sys_prompt, user_prompt, max_tokens=1800)
+        extracted = _normalize_llm_events(parsed)
+        if extracted:
+            engine = 'llm-grid-ocr-v2' if grid_summary else ('llm-schedule-ocr-v1' if ocr_text else 'llm-schedule-v1')
+
+    # Tier 4: Deterministic 2D Grid Reconstruction -> Enhanced Text Rules (supports 第1-2节 + HH:MM)
+    if not extracted and grid_events:
+        extracted = grid_events
+        engine = f'grid-2d-{ocr_engine or "ocr"}-v2'
+    if not extracted and combined_text:
+        extracted = parse_schedule_text_enhanced(
+            combined_text,
+            week_monday,
+            tz,
+            period_schedule,
+            target_week=body.target_week,
+        )
+        engine = 'rules-schedule-ocr-v2' if ocr_text else 'rules-schedule-v2'
+
+    _attach_conflicts(extracted)
+    return {
+        'engine': engine,
+        'ocr_text': grid_summary or ocr_text,
         'ocr_engine': ocr_engine,
         'events': extracted,
-        'notice': f'共识别出 {len(extracted)} 条固定日程，请核对后一键批量导入。' if extracted else '暂未匹配到明确的“周几 HH:MM-HH:MM”固定日程。',
+        'notice': (
+            f'共识别出 {len(extracted)} 条课程/日程（引擎：{engine}），下方可直接逐条修改、增删后一键导入。'
+            if extracted else '暂未匹配到明确的课程网格或时间段；可尝试切换学校作息表、直接导入 .ics/.csv 文件，或在下方手动添加。'
+        ),
     }
 
 

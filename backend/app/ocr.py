@@ -90,14 +90,81 @@ def is_ocr_available() -> bool:
     return available_ocr_engine() is not None
 
 
-def _run_rapidocr(image_path: str) -> str:
+def _get_rapidocr_engine():
+    return _rapidocr_singleton()
+
+
+@lru_cache(maxsize=1)
+def _rapidocr_singleton():
     from rapidocr_onnxruntime import RapidOCR  # type: ignore
 
-    engine = RapidOCR()
+    return RapidOCR()
+
+
+def preprocess_image_bytes(raw_bytes: bytes, enhance_timetable: bool = False) -> tuple[bytes, tuple[int, int] | None]:
+    """Optionally auto-orient, upscale small screenshots, and enhance contrast/sharpness for OCR."""
+    try:
+        from io import BytesIO
+        from PIL import Image, ImageEnhance, ImageOps  # type: ignore
+
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode != 'RGB':
+                img = img.convert('RGB')
+            w, h = img.size
+            if enhance_timetable:
+                # Upscale small/compressed timetable screenshots so dense Chinese text is crisp
+                min_target_w = 1500
+                if w < min_target_w and w > 0:
+                    scale = min(2.5, min_target_w / w)
+                    nw, nh = int(round(w * scale)), int(round(h * scale))
+                    resampling = getattr(Image, 'Resampling', Image).LANCZOS
+                    img = img.resize((nw, nh), resampling)
+                    w, h = img.size
+                img = ImageEnhance.Contrast(img).enhance(1.22)
+                img = ImageEnhance.Sharpness(img).enhance(1.35)
+                out = BytesIO()
+                img.save(out, format='PNG')
+                return out.getvalue(), (w, h)
+            return raw_bytes, (w, h)
+    except Exception:
+        return raw_bytes, None
+
+
+def _run_rapidocr_boxes(image_path: str) -> list[dict]:
+    engine = _get_rapidocr_engine()
     result, _ = engine(image_path)
     if not result:
-        return ''
-    return '\n'.join(str(item[1]) for item in result if len(item) >= 2 and item[1])
+        return []
+    boxes: list[dict] = []
+    for item in result:
+        if len(item) < 2 or not item[1]:
+            continue
+        quad = item[0]
+        text = normalize_ocr_text(str(item[1]))
+        if not text:
+            continue
+        conf = float(item[2]) if len(item) >= 3 and item[2] is not None else 1.0
+        xs = [float(pt[0]) for pt in quad]
+        ys = [float(pt[1]) for pt in quad]
+        x_min, x_max = min(xs), max(xs)
+        y_min, y_max = min(ys), max(ys)
+        boxes.append({
+            'text': text,
+            'x_min': x_min,
+            'y_min': y_min,
+            'x_max': x_max,
+            'y_max': y_max,
+            'cx': (x_min + x_max) / 2.0,
+            'cy': (y_min + y_max) / 2.0,
+            'conf': conf,
+        })
+    return boxes
+
+
+def _run_rapidocr(image_path: str) -> str:
+    boxes = _run_rapidocr_boxes(image_path)
+    return '\n'.join(b['text'] for b in boxes)
 
 
 def _run_windows_ocr(image_path: str) -> str:
@@ -134,38 +201,51 @@ def _run_tesseract(image_path: str) -> str:
     return res.stdout
 
 
-def extract_text_from_image(image_data: str, image_mime: str) -> tuple[str | None, str | None]:
-    """Run local OCR on a Base64-encoded image and return (cleaned_text, engine_name)."""
+def extract_boxes_from_image(
+    image_data: str,
+    image_mime: str,
+    enhance_timetable: bool = True,
+) -> tuple[list[dict], tuple[int, int] | None, str | None, str | None]:
+    """Run local OCR with optional preprocessing and return (boxes, img_size, cleaned_text, engine_name)."""
     engine = available_ocr_engine()
     if not engine or not image_data:
-        return None, None
+        return [], None, None, None
 
     try:
         raw_bytes = base64.b64decode(image_data)
     except Exception:
-        return None, engine
+        return [], None, None, engine
 
-    suffix = MIME_SUFFIX.get(image_mime, '.png')
+    processed_bytes, img_size = preprocess_image_bytes(raw_bytes, enhance_timetable=enhance_timetable)
+    suffix = '.png' if enhance_timetable and processed_bytes is not raw_bytes else MIME_SUFFIX.get(image_mime, '.png')
     tmp_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(raw_bytes)
+            tmp.write(processed_bytes)
             tmp_path = tmp.name
 
         if engine == 'rapidocr':
-            raw_text = _run_rapidocr(tmp_path)
-        elif engine == 'windows-ocr':
+            boxes = _run_rapidocr_boxes(tmp_path)
+            cleaned = normalize_ocr_text('\n'.join(b['text'] for b in boxes))
+            return boxes, img_size, (cleaned or None), engine
+        if engine == 'windows-ocr':
             raw_text = _run_windows_ocr(tmp_path)
         else:
             raw_text = _run_tesseract(tmp_path)
 
         cleaned = normalize_ocr_text(raw_text)
-        return (cleaned or None), engine
+        return [], img_size, (cleaned or None), engine
     except Exception:
-        return None, engine
+        return [], img_size, None, engine
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+def extract_text_from_image(image_data: str, image_mime: str) -> tuple[str | None, str | None]:
+    """Run local OCR on a Base64-encoded image and return (cleaned_text, engine_name)."""
+    _, _, cleaned, engine = extract_boxes_from_image(image_data, image_mime, enhance_timetable=False)
+    return cleaned, engine

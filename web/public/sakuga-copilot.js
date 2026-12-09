@@ -26,10 +26,82 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   let disruptionText = '';
   let disruptionPreview = null;
 
+  const DEFAULT_BELL_PRESETS = {
+    standard_800: {
+      name: '标准高校作息（08:00 上课）',
+      periods: [
+        { period: 1, start: '08:00', end: '08:45' }, { period: 2, start: '08:55', end: '09:40' },
+        { period: 3, start: '10:00', end: '10:45' }, { period: 4, start: '10:55', end: '11:40' },
+        { period: 5, start: '14:00', end: '14:45' }, { period: 6, start: '14:55', end: '15:40' },
+        { period: 7, start: '16:00', end: '16:45' }, { period: 8, start: '16:55', end: '17:40' },
+        { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:55', end: '20:40' },
+        { period: 11, start: '20:50', end: '21:35' }, { period: 12, start: '21:45', end: '22:30' }
+      ]
+    },
+    upc_820: {
+      name: '中国石油大学（华东）/ 08:20 作息',
+      periods: [
+        { period: 1, start: '08:20', end: '09:05' }, { period: 2, start: '09:10', end: '09:55' },
+        { period: 3, start: '10:15', end: '11:00' }, { period: 4, start: '11:05', end: '11:50' },
+        { period: 5, start: '14:00', end: '14:45' }, { period: 6, start: '14:50', end: '15:35' },
+        { period: 7, start: '15:55', end: '16:40' }, { period: 8, start: '16:45', end: '17:30' },
+        { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:50', end: '20:35' },
+        { period: 11, start: '20:45', end: '21:30' }, { period: 12, start: '21:35', end: '22:20' }
+      ]
+    },
+    morning_830: {
+      name: '08:30 上课作息',
+      periods: [
+        { period: 1, start: '08:30', end: '09:15' }, { period: 2, start: '09:20', end: '10:05' },
+        { period: 3, start: '10:25', end: '11:10' }, { period: 4, start: '11:15', end: '12:00' },
+        { period: 5, start: '14:00', end: '14:45' }, { period: 6, start: '14:50', end: '15:35' },
+        { period: 7, start: '15:55', end: '16:40' }, { period: 8, start: '16:45', end: '17:30' },
+        { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:50', end: '20:35' },
+        { period: 11, start: '20:45', end: '21:30' }, { period: 12, start: '21:35', end: '22:20' }
+      ]
+    }
+  };
+
+  function loadStoredJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function isoToLocalInput(iso) {
+    if (!iso || typeof iso !== 'string') return '';
+    return iso.slice(0, 16);
+  }
+
+  function localInputToIso(val, fallbackIso = '') {
+    if (!val) return fallbackIso;
+    const match = String(fallbackIso || '').match(/([+-]\d{2}:\d{2}|Z)$/);
+    const tz = match ? match[1] : '+08:00';
+    return val.length === 16 ? `${val}:00${tz}` : `${val}${tz}`;
+  }
+
+  let timetableMode = 'image'; // 'image' | 'file'
   let timetableText = '';
   let timetableImg = null; // { base64, mime, name }
+  let timetableFile = null; // { name, content }
+  let timetableBellPreset = localStorage.getItem('lifepilot.bellPreset') || 'upc_820';
+  let timetableCustomPeriods = loadStoredJson('lifepilot.customPeriods', null);
+  let timetableShowBellEditor = false;
+  let timetableTargetWeek = localStorage.getItem('lifepilot.targetWeek') || '';
+  let timetableEnhanceImage = true;
+  let timetableBusy = false;
   let timetablePreview = null;
   let timetableSelected = new Set();
+
+  function getActivePeriods() {
+    if (Array.isArray(timetableCustomPeriods) && timetableCustomPeriods.length) {
+      return timetableCustomPeriods;
+    }
+    return (DEFAULT_BELL_PRESETS[timetableBellPreset] || DEFAULT_BELL_PRESETS.standard_800).periods;
+  }
 
   let insightsData = null;
   let weeklyGoalMins = 120;
@@ -295,29 +367,103 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       if (bar) bar.style.transform = `scaleX(${ratio})`;
     } else if (activeModal === 'timetable') {
       const events = timetablePreview?.events || [];
-      dialog.innerHTML = `<div class="sakuga-modal-body">
+      const activePeriods = getActivePeriods();
+      const sourceLabels = {
+        'vision-schedule-v1': '多模态视觉直读',
+        'ocr-grid-2d-v1': 'RapidOCR 2D 网格重构',
+        'llm-schedule-grid-v1': 'AI + 2D 网格联合解析',
+        'llm-schedule-v1': 'AI 语义解析',
+        'ics-import-v1': 'ICS 日历精准导入',
+        'csv-import-v1': 'CSV 表格精准导入',
+        'wakeup-import-v1': 'WakeUp 课表精准导入',
+        'rules-schedule-v2': '节次/时间规则解析',
+        'rules-schedule-v1': '时间规则解析',
+        manual: '手动编辑'
+      };
+      const engineKey = timetablePreview?.engine || timetablePreview?.source || '';
+      const sourceBadge = engineKey ? (sourceLabels[engineKey] || engineKey) : '';
+      const previewNotice = timetablePreview?.notice || timetablePreview?.summary || '';
+      const rawOcrText = timetablePreview?.ocr_text || timetablePreview?.raw_text || '';
+      dialog.innerHTML = `<div class="sakuga-modal-body tt-modal-body">
         <header class="editor-heading">
-          <div><h2>拍课表 / 会议表 OCR 批量导入</h2></div>
+          <div><h2>智能课表 / 固定日程导入</h2></div>
           <button type="button" class="icon-button" data-copilot="close" aria-label="关闭课表导入">✕</button>
         </header>
-        <p class="editor-help">上传课表截图或粘贴每周固定时间，自动 OCR 识图并按当前周（${esc(state.weekStart)} 起）批量写入固定日程。</p>
+        <p class="editor-help">支持「截图/文字 OCR（2D 网格 + 高清增强 + 视觉大模型）」或「.ics / .csv / WakeUp 文件 100% 精准导入」，按当前周（${esc(state.weekStart)} 起）批量写入。</p>
+        <div class="sakuga-mode-pills">
+          <button type="button" class="button ${timetableMode === 'image' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="image">📸 截图 / 文字识别</button>
+          <button type="button" class="button ${timetableMode === 'file' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="file">📄 导入 .ics / .csv / WakeUp</button>
+        </div>
+        <div class="tt-config-grid">
+          <div class="field">
+            <label for="web-timetable-preset">学校作息节次</label>
+            <div class="tt-preset-row">
+              <select id="web-timetable-preset" class="field-input" data-copilot="timetable-preset">
+                ${Object.entries(DEFAULT_BELL_PRESETS).map(([k, v]) => `<option value="${esc(k)}" ${timetableBellPreset === k ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
+              </select>
+              <button type="button" class="button secondary tt-mini-btn" data-copilot="timetable-bell-toggle">${timetableShowBellEditor ? '收起节次' : '自定义节次'}</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="web-timetable-week">当前周次（可选，过滤单双周）</label>
+            <input id="web-timetable-week" class="field-input" type="number" min="1" max="30" placeholder="如 6（留空不过滤）" value="${esc(timetableTargetWeek)}">
+          </div>
+        </div>
+        ${timetableShowBellEditor ? `<div class="sakuga-preview-box tt-bell-editor">
+          <div class="tt-preview-head">
+            <strong>自定义每节课起止时间（自动保存）</strong>
+            <button type="button" class="button secondary tt-mini-btn" data-copilot="timetable-bell-reset">恢复预设</button>
+          </div>
+          <div class="tt-bell-grid">
+            ${activePeriods.map((p, idx) => `<div class="tt-bell-item">
+              <span>第${p.period}节</span>
+              <input type="time" class="field-input tt-time-sm" data-bell-idx="${idx}" data-bell-field="start" value="${esc(p.start)}">
+              <span>-</span>
+              <input type="time" class="field-input tt-time-sm" data-bell-idx="${idx}" data-bell-field="end" value="${esc(p.end)}">
+            </div>`).join('')}
+          </div>
+        </div>` : ''}
+        ${timetableMode === 'image' ? `
         <div class="field">
-          <label for="web-timetable-file">选择课表截图（可选）</label>
+          <label for="web-timetable-file">选择课表截图（支持教务系统 / WakeUp 截图）</label>
           <input id="web-timetable-file" class="field-input" type="file" accept="image/*" data-copilot="timetable-file">
-          ${timetableImg ? `<small class="muted">已附截图：${esc(timetableImg.name)}</small>` : ''}
+          <div class="tt-img-meta">
+            ${timetableImg ? `<small class="muted">已选截图：${esc(timetableImg.name)}</small>` : '<small class="muted">建议上传清晰原图，将自动执行 2D 表格坐标重构</small>'}
+            <label class="tt-checkbox-inline"><input type="checkbox" data-copilot="timetable-enhance" ${timetableEnhanceImage ? 'checked' : ''}> 高清增强（超分+锐化）</label>
+          </div>
         </div>
         <div class="field">
-          <label for="web-timetable-text">课表 / 固定日程文字</label>
-          <textarea id="web-timetable-text" class="field-input" rows="3" placeholder="例如：周一 08:00-09:40 高等数学 教三201&#10;周三 14:00-15:40 软件工程实验 实验楼302">${esc(timetableText)}</textarea>
-        </div>
-        ${events.length ? `<div class="sakuga-preview-box">
-          <strong>识别到 ${events.length} 条固定日程（勾选导入）</strong>
-          <div class="sakuga-subtask-list">${events.map((ev, i) => `<label class="sakuga-subtask-row"><input type="checkbox" data-copilot="timetable-check" data-idx="${i}" ${timetableSelected.has(i) ? 'checked' : ''}><span><strong>${esc(ev.title)}</strong> <small>${esc(ev.start_at?.slice(5, 16) || '')} — ${esc(ev.end_at?.slice(11, 16) || '')}</small></span>${ev.conflict_with ? `<span class="tag warning">冲突</span>` : '<span class="tag success">可导入</span>'}</label>`).join('')}</div>
+          <label for="web-timetable-text">或粘贴课表 / 节次文字</label>
+          <textarea id="web-timetable-text" class="field-input" rows="3" placeholder="支持具体时间或节次，例如：&#10;周一 第1-2节 高等数学 南教101&#10;周三 14:00-15:40 软件工程实验 实验楼302">${esc(timetableText)}</textarea>
+        </div>` : `
+        <div class="field">
+          <label for="web-timetable-doc">选择课表文件（.ics / .csv / .wakeup_schedule）</label>
+          <input id="web-timetable-doc" class="field-input" type="file" accept=".ics,.csv,.tsv,.txt,.wakeup_schedule,.json" data-copilot="timetable-doc">
+          ${timetableFile ? `<small class="muted">已载入文件：${esc(timetableFile.name)}（${timetableFile.content.length} 字符）</small>` : '<small class="muted">从教务系统、WakeUp 课程表或系统日历导出文件，识别准确率 100%</small>'}
+        </div>`}
+        ${timetablePreview ? `<div class="sakuga-preview-box tt-preview-box">
+          <div class="tt-preview-head">
+            <div>
+              <strong>识别预览：共 ${events.length} 条（可逐行编辑）</strong>
+              ${sourceBadge ? `<span class="tag success">${esc(sourceBadge)}</span>` : ''}
+            </div>
+            <button type="button" class="button secondary tt-mini-btn" data-copilot="timetable-add-row">+ 手动补加</button>
+          </div>
+          ${previewNotice ? `<small class="muted">${esc(previewNotice)}</small>` : ''}
+          ${events.length ? `<div class="tt-edit-list">${events.map((ev, i) => `<div class="tt-edit-row">
+            <input type="checkbox" data-copilot="timetable-check" data-idx="${i}" ${timetableSelected.has(i) ? 'checked' : ''} aria-label="选择第${i + 1}条">
+            <input type="text" class="field-input tt-title-input" data-tt-field="title" data-idx="${i}" value="${esc(ev.title)}" placeholder="课程名称与地点">
+            <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="start_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.start_at))}" aria-label="开始时间">
+            <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="end_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.end_at))}" aria-label="结束时间">
+            ${ev.conflict_with ? '<span class="tag warning">冲突</span>' : '<span class="tag success">可导</span>'}
+            <button type="button" class="icon-button tt-del-btn" data-copilot="timetable-delete" data-idx="${i}" aria-label="删除">✕</button>
+          </div>`).join('')}</div>` : '<p class="muted">未自动解析出课程，可点击右上角「+ 手动补加」或切换文件导入。</p>'}
+          ${rawOcrText ? `<details class="tt-raw-details"><summary>查看原始 OCR 提取文本</summary><pre class="tt-raw-pre">${esc(rawOcrText)}</pre></details>` : ''}
         </div>` : ''}
         <div class="editor-footer">
-          <button type="button" class="button secondary" data-copilot="timetable-sample">示例课表</button>
-          <button type="button" class="button secondary" data-copilot="timetable-parse">AI + OCR 解析</button>
-          <button type="button" class="button" data-copilot="timetable-import" ${timetableSelected.size ? '' : 'disabled'}>批量写入 (${timetableSelected.size})</button>
+          ${timetableMode === 'image' ? '<button type="button" class="button secondary" data-copilot="timetable-sample">示例课表</button>' : ''}
+          <button type="button" class="button secondary" data-copilot="timetable-parse" ${timetableBusy ? 'disabled' : ''}>${timetableBusy ? '正在解析…' : (timetableMode === 'image' ? 'AI + 2D OCR 解析' : '解析课表文件')}</button>
+          <button type="button" class="button" data-copilot="timetable-import" ${timetableSelected.size && !timetableBusy ? '' : 'disabled'}>批量写入 (${timetableSelected.size})</button>
         </div>
       </div>`;
     } else if (activeModal === 'insights') {
@@ -423,11 +569,30 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   });
 
   dialog?.addEventListener('input', event => {
-    if (event.target.id === 'web-voice-input') voiceText = event.target.value;
-    else if (event.target.id === 'web-disruption-input') disruptionText = event.target.value;
-    else if (event.target.id === 'web-timetable-text') timetableText = event.target.value;
-    else if (event.target.id === 'web-goal-slider') {
-      weeklyGoalMins = Number(event.target.value || 120);
+    const t = event.target;
+    if (t.id === 'web-voice-input') voiceText = t.value;
+    else if (t.id === 'web-disruption-input') disruptionText = t.value;
+    else if (t.id === 'web-timetable-text') timetableText = t.value;
+    else if (t.id === 'web-timetable-week') {
+      timetableTargetWeek = t.value.trim();
+      localStorage.setItem('lifepilot.targetWeek', timetableTargetWeek);
+    } else if (t.dataset.ttField && timetablePreview?.events) {
+      const idx = Number(t.dataset.idx);
+      const ev = timetablePreview.events[idx];
+      if (!ev) return;
+      if (t.dataset.ttField === 'title') ev.title = t.value;
+      else if (t.dataset.ttField === 'start_at') ev.start_at = localInputToIso(t.value, ev.start_at);
+      else if (t.dataset.ttField === 'end_at') ev.end_at = localInputToIso(t.value, ev.end_at);
+    } else if (t.dataset.bellField) {
+      const idx = Number(t.dataset.bellIdx);
+      const list = getActivePeriods().map(p => ({ ...p }));
+      if (list[idx]) {
+        list[idx][t.dataset.bellField] = t.value;
+        timetableCustomPeriods = list;
+        localStorage.setItem('lifepilot.customPeriods', JSON.stringify(list));
+      }
+    } else if (t.id === 'web-goal-slider') {
+      weeklyGoalMins = Number(t.value || 120);
       const focusMins = insightsData?.weekly_review?.focus_minutes_7d ?? 0;
       const ratio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
       const lbl = dialog.querySelector('[data-goal-label]');
@@ -452,6 +617,28 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         renderModal();
       };
       reader.readAsDataURL(file);
+    } else if (t.dataset.copilot === 'timetable-doc') {
+      const file = t.files?.[0];
+      if (!file) return;
+      const buf = await file.arrayBuffer();
+      let content = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      if (content.includes('\uFFFD')) {
+        try {
+          content = new TextDecoder('gb18030').decode(buf);
+        } catch {
+          // keep utf-8 decoded fallback
+        }
+      }
+      timetableFile = { name: file.name, content };
+      renderModal();
+    } else if (t.dataset.copilot === 'timetable-preset') {
+      timetableBellPreset = t.value;
+      localStorage.setItem('lifepilot.bellPreset', timetableBellPreset);
+      timetableCustomPeriods = null;
+      localStorage.removeItem('lifepilot.customPeriods');
+      renderModal();
+    } else if (t.dataset.copilot === 'timetable-enhance') {
+      timetableEnhanceImage = Boolean(t.checked);
     } else if (t.dataset.copilot === 'timetable-check') {
       const idx = Number(t.dataset.idx);
       if (t.checked) timetableSelected.add(idx);
@@ -569,27 +756,106 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         title: firstPending?.title || '沉浸专注时段',
         plannedMinutes: 25
       });
-    } else if (act === 'timetable-sample') {
-      timetableText = '周一 08:00-09:40 高等数学 教三201\n周三 14:00-15:40 软件工程实验 实验楼302\n周五 10:00-11:40 人工智能导论 主楼105';
+    } else if (act === 'timetable-mode') {
+      timetableMode = btn.dataset.mode || 'image';
       renderModal();
-    } else if (act === 'timetable-parse') {
-      const text = (dialog.querySelector('#web-timetable-text')?.value || timetableText).trim();
-      timetableText = text;
-      if (!text && !timetableImg) return;
-      try {
-        timetablePreview = await api('/calendar/import-image', 'POST', {
-          week_start: state.weekStart,
-          text,
-          image_data: timetableImg?.base64 || null,
-          image_mime: timetableImg?.mime || null
-        });
-        timetableSelected = new Set((timetablePreview.events || []).map((ev, i) => (!ev.conflict_with ? i : -1)).filter(i => i >= 0));
+    } else if (act === 'timetable-bell-toggle') {
+      timetableShowBellEditor = !timetableShowBellEditor;
+      renderModal();
+    } else if (act === 'timetable-bell-reset') {
+      timetableCustomPeriods = null;
+      localStorage.removeItem('lifepilot.customPeriods');
+      renderModal();
+    } else if (act === 'timetable-sample') {
+      timetableText = '周一 第1-2节 高等数学 南教101\n周三 第5-6节 软件工程实验 实验楼302\n周五 10:15-11:50 人工智能导论 主楼105';
+      renderModal();
+    } else if (act === 'timetable-add-row') {
+      if (!timetablePreview) timetablePreview = { events: [], source: 'manual', summary: '手动添加课表项' };
+      const baseDay = state.weekStart || new Date().toISOString().slice(0, 10);
+      const newIdx = timetablePreview.events.length;
+      timetablePreview.events.push({
+        title: '新课程 / 固定日程',
+        start_at: `${baseDay}T08:20:00+08:00`,
+        end_at: `${baseDay}T09:55:00+08:00`,
+        conflict_with: null
+      });
+      timetableSelected.add(newIdx);
+      renderModal();
+    } else if (act === 'timetable-delete') {
+      const delIdx = Number(btn.dataset.idx);
+      if (timetablePreview?.events && delIdx >= 0 && delIdx < timetablePreview.events.length) {
+        timetablePreview.events.splice(delIdx, 1);
+        const nextSel = new Set();
+        for (const i of timetableSelected) {
+          if (i < delIdx) nextSel.add(i);
+          else if (i > delIdx) nextSel.add(i - 1);
+        }
+        timetableSelected = nextSel;
         renderModal();
-      } catch (err) {
-        setNotice(err.message || '课表解析失败');
+      }
+    } else if (act === 'timetable-parse') {
+      const targetWeekNum = timetableTargetWeek ? Number(timetableTargetWeek) : null;
+      const customPeriodsPayload = Array.isArray(timetableCustomPeriods) && timetableCustomPeriods.length ? timetableCustomPeriods : null;
+      if (timetableMode === 'file') {
+        if (!timetableFile) {
+          setNotice('请先选择 .ics / .csv / .wakeup_schedule 文件');
+          return;
+        }
+        timetableBusy = true;
+        renderModal();
+        try {
+          timetablePreview = await api('/calendar/import-file', 'POST', {
+            week_start: state.weekStart,
+            filename: timetableFile.name,
+            content: timetableFile.content,
+            bell_preset: timetableBellPreset,
+            custom_periods: customPeriodsPayload,
+            target_week: targetWeekNum
+          });
+          timetableSelected = new Set((timetablePreview.events || []).map((ev, i) => (!ev.conflict_with ? i : -1)).filter(i => i >= 0));
+        } catch (err) {
+          setNotice(err.message || '课表文件解析失败');
+        } finally {
+          timetableBusy = false;
+          renderModal();
+        }
+      } else {
+        const text = (dialog.querySelector('#web-timetable-text')?.value || timetableText).trim();
+        timetableText = text;
+        if (!text && !timetableImg) {
+          setNotice('请先上传课表截图或输入课表文字');
+          return;
+        }
+        timetableBusy = true;
+        renderModal();
+        try {
+          timetablePreview = await api('/calendar/import-image', 'POST', {
+            week_start: state.weekStart,
+            text,
+            image_data: timetableImg?.base64 || null,
+            image_mime: timetableImg?.mime || null,
+            bell_preset: timetableBellPreset,
+            custom_periods: customPeriodsPayload,
+            target_week: targetWeekNum,
+            enhance_image: timetableEnhanceImage
+          });
+          timetableSelected = new Set((timetablePreview.events || []).map((ev, i) => (!ev.conflict_with ? i : -1)).filter(i => i >= 0));
+        } catch (err) {
+          setNotice(err.message || '课表解析失败');
+        } finally {
+          timetableBusy = false;
+          renderModal();
+        }
       }
     } else if (act === 'timetable-import') {
-      const events = (timetablePreview?.events || []).filter((_, i) => timetableSelected.has(i));
+      const events = (timetablePreview?.events || [])
+        .filter((_, i) => timetableSelected.has(i))
+        .map(ev => ({
+          title: (ev.title || '').trim(),
+          start_at: ev.start_at,
+          end_at: ev.end_at
+        }))
+        .filter(ev => ev.title && ev.start_at && ev.end_at);
       if (!events.length) return;
       try {
         await api('/calendar/events/batch', 'POST', { events });
