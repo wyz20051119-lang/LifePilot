@@ -467,10 +467,12 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         </div>
       </div>`;
     } else if (activeModal === 'insights') {
-      const brief = insightsData?.morning_brief;
+      const brief = insightsData?.daily_brief || insightsData?.morning_brief;
       const rev = insightsData?.weekly_review;
       const cal = rev?.calibration;
-      const focusMins = rev?.focus_minutes_7d ?? 0;
+      const completed7d = rev?.completed_7d ?? rev?.completed_tasks_7d ?? 0;
+      const savedBuf = rev?.saved_buffer_minutes ?? rev?.saved_buffer_minutes_7d ?? 0;
+      const focusMins = rev?.total_focus_minutes ?? rev?.focus_minutes_7d ?? 0;
       const goalRatio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
       dialog.innerHTML = `<div class="sakuga-modal-body">
         <header class="editor-heading">
@@ -479,8 +481,8 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         </header>
         ${!insightsData ? '<p class="muted">正在从后端拉取真实效能复盘数据…</p>' : `
         <div class="sakuga-metrics-grid">
-          <div class="sakuga-metric-tile"><span>近7天完成</span><strong>${rev?.completed_tasks_7d ?? 0} <small>项</small></strong></div>
-          <div class="sakuga-metric-tile"><span>顺路省时</span><strong>${rev?.saved_buffer_minutes_7d ?? 0} <small>分</small></strong></div>
+          <div class="sakuga-metric-tile"><span>近7天完成</span><strong>${completed7d} <small>项</small></strong></div>
+          <div class="sakuga-metric-tile"><span>顺路省时</span><strong>${savedBuf} <small>分</small></strong></div>
           <div class="sakuga-metric-tile"><span>累计专注</span><strong>${focusMins} <small>分</small></strong></div>
         </div>
         <div class="sakuga-storm-wrap">
@@ -593,7 +595,8 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       }
     } else if (t.id === 'web-goal-slider') {
       weeklyGoalMins = Number(t.value || 120);
-      const focusMins = insightsData?.weekly_review?.focus_minutes_7d ?? 0;
+      const rev = insightsData?.weekly_review;
+      const focusMins = rev?.total_focus_minutes ?? rev?.focus_minutes_7d ?? 0;
       const ratio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
       const lbl = dialog.querySelector('[data-goal-label]');
       const bar = dialog.querySelector('[data-goal-bar]');

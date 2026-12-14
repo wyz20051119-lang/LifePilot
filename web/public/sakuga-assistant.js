@@ -7,10 +7,10 @@
 const STORAGE_KEY = 'lifepilot.ai.history.v1';
 
 const DEFAULT_PROMPTS = [
+  { label: '✨ 此刻最该做什么？', prompt: '结合我现在的时间空档和截止时间，告诉我此刻最该做什么', tone: 'mint' },
   { label: '总结今日待办与重点', prompt: '帮我总结一下今天最紧要的待办和安排建议', tone: 'gold' },
   { label: '一键规划今天时间线', prompt: '帮我基于现有待办和固定日程，生成一份今天的时空顺路排程方案', tone: 'sky' },
-  { label: '记一条：今晚拿快递', prompt: '帮我新建一条任务：去菜鸟驿站拿快递，今天18:00前截止，地点菜鸟驿站，预计15分钟，标签跑腿', tone: 'pink' },
-  { label: '把最急的任务拉去专注', prompt: '挑出我现在最紧急的一项任务，立刻帮我开启 25 分钟沉浸专注', tone: 'mint' },
+  { label: '地图顺路导航', prompt: '帮我打开地图规划查看今天任务的最优顺路路线', tone: 'pink' },
   { label: '汇报今日复盘数据', prompt: '查一下我今天和本周的复盘数据，给点鼓励或提醒', tone: 'lavender' }
 ];
 
@@ -44,9 +44,10 @@ function formatReplyMarkdown(text) {
 }
 
 export function createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon }) {
+  const saved = loadSavedHistory();
   const aiState = {
-    messages: loadSavedHistory(),
-    expanded: false,
+    messages: saved,
+    expanded: saved.length > 0,
     busy: false,
     draft: '',
     listening: false,
@@ -68,7 +69,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
 
   function renderPanelMarkup() {
     const hasHistory = aiState.messages.length > 0;
-    const isOpen = aiState.expanded || hasHistory || aiState.busy;
+    const isOpen = aiState.expanded || aiState.busy;
     const online = isLlmOnline();
 
     const messagesHtml = aiState.messages.map((msg, idx) => {
@@ -230,14 +231,23 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
       recognition.lang = 'zh-CN';
       recognition.interimResults = true;
       recognition.continuous = false;
+      const baseDraft = (document.querySelector('.sakuga-ai-input')?.value || aiState.draft || '').trim();
       aiState.listening = true;
       render();
       recognition.onresult = ev => {
-        const transcript = [...ev.results].map(r => r[0]?.transcript || '').join('').trim();
-        if (transcript) {
-          aiState.draft = transcript;
+        let finalPart = '';
+        let interimPart = '';
+        for (let i = 0; i < ev.results.length; i++) {
+          const piece = ev.results[i][0]?.transcript || '';
+          if (ev.results[i].isFinal) finalPart += piece;
+          else interimPart += piece;
+        }
+        const spoken = (finalPart + interimPart).trim();
+        if (spoken) {
+          const merged = baseDraft ? `${baseDraft} ${spoken}` : spoken;
+          aiState.draft = merged;
           const inp = document.querySelector('.sakuga-ai-input');
-          if (inp) inp.value = transcript;
+          if (inp) inp.value = merged;
         }
       };
       recognition.onerror = () => {

@@ -24,7 +24,7 @@ from .account import authorize, init_account_tables, router as account_router
 from .assistant import router as assistant_router
 from .copilot import router as copilot_router
 from .map_planning import init_map_tables, router as map_router
-from .planning import router as planning_router
+from .planning import init_plan_change_tables, router as planning_router
 from .review import review_candidate, revision
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
@@ -61,6 +61,7 @@ async def lifespan(app):
         conn.execute('''CREATE TABLE IF NOT EXISTS plans (
             id UUID PRIMARY KEY, status TEXT NOT NULL, data JSONB NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
+        init_plan_change_tables(conn)
         conn.execute('''CREATE TABLE IF NOT EXISTS task_updates (
             id UUID PRIMARY KEY, task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
             source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
@@ -90,7 +91,7 @@ async def browser_security_headers(request, call_next):
             "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://webapi.amap.com https://*.amap.com https://*.autonavi.com; "
             "style-src 'self' 'unsafe-inline' https://webapi.amap.com https://*.amap.com https://*.autonavi.com; "
             "img-src 'self' data: blob: https://*.amap.com https://*.autonavi.com; "
-            "connect-src 'self' https://webapi.amap.com https://restapi.amap.com https://vdata.amap.com https://*.amap.com https://*.autonavi.com; "
+            "connect-src 'self' blob: data: https://webapi.amap.com https://restapi.amap.com https://vdata.amap.com https://*.amap.com https://*.autonavi.com; "
             "worker-src 'self' blob:; "
             "child-src 'self' blob:; "
             "font-src 'self' data: https://*.amap.com https://*.autonavi.com; "

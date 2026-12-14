@@ -7,6 +7,7 @@ import { installSakugaMotionSuite, refreshSakugaMotionDom, animatePriorityBrickE
 import { createWebCopilot } from './sakuga-copilot.js';
 import { createWebAssistant } from './sakuga-assistant.js';
 import { createMapPlanner } from './map-planning.js';
+import { createCommandPalette } from './command-palette.js';
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#delete-dialog');
 const unsavedDialog = document.querySelector('#unsaved-dialog');
@@ -34,6 +35,7 @@ installSakugaMotionSuite();
 let copilot;
 let assistant;
 let mapPlanner;
+let commandPalette;
 
 const paths = {
   today: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
@@ -321,9 +323,14 @@ accountEvents?.addEventListener('message', ({ data }) => {
 });
 
 async function loadPlans() {
-  const [events, plans] = await Promise.all([api('/calendar/events'), api('/plans/state')]);
+  const [events, plans, planChanges] = await Promise.all([
+    api('/calendar/events'),
+    api('/plans/state'),
+    api('/plans/changes?limit=15').catch(() => [])
+  ]);
   state.events = events;
   state.plans = plans;
+  state.planChanges = Array.isArray(planChanges) ? planChanges : [];
 }
 
 function show(page, taskId = null, historyMode = 'push') {
@@ -826,8 +833,30 @@ function plansPage() {
     state.planWindow = { start_at: localInput(start), end_at: localInput(end), buffer_minutes: 10, respect_rest_hours: true };
   }
   const timeField = (name, label, draft, type = 'datetime-local') => `<div class="field"><label for="${label}">${label}</label><input class="field-input" id="${label}" name="${name}" type="${type}" value="${esc(draft[name] ?? '')}" ${type === 'number' ? 'min="0" max="120"' : 'step="any"'} required ${disabled()}>${type === 'datetime-local' ? `<div class="sakuga-ruler-box" data-sakuga-ruler-for="${label}"></div>` : ''}</div>`;
+  const triggerLabels = {
+    initial_confirm: '首次确认计划',
+    replan_confirm: '局部重排确认',
+    map_route_sync: '高德顺路同步'
+  };
+  const fmtHm = iso => iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  const changesHtml = (state.planChanges || []).length
+    ? `<section class="panel panel-padding planning-section">
+        <h2>计划调整记录（PlanChange 追溯）</h2>
+        <p class="plan-hint">完整记录每次计划生成、局部重排与地图顺路同步的变更原因及保留/调整明细。</p>
+        <ul class="plan-change-list">${state.planChanges.map(ch => `<li>
+          <div class="plan-change-head">
+            <span class="tag">${esc(triggerLabels[ch.trigger] || ch.trigger)}</span>
+            <span class="plan-change-metrics">保留 ${ch.preserved_count} 项 · 调整 ${ch.moved_count} 项 · 新增 ${ch.added_count} 项</span>
+            <time>${esc(new Date(ch.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }))}</time>
+          </div>
+          <p class="plan-change-reason">${esc(ch.reason)}</p>
+          ${(ch.affected_tasks || []).length ? `<div class="plan-change-diffs">${ch.affected_tasks.slice(0, 6).map(d => `<span class="plan-change-chip ${esc(d.change)}">${esc(d.title)}${d.change === 'moved' ? `：${fmtHm(d.before_start)} → ${fmtHm(d.after_start)}` : d.change === 'added' ? `（+${fmtHm(d.after_start)}）` : '（移出）'}</span>`).join('')}</div>` : ''}
+        </li>`).join('')}</ul>
+      </section>`
+    : '';
   return `${heading('生活计划', '结合固定日程、场馆开放时段与同地点顺路连办，生成可核对的生活方案。')}<div class="plans-main">
     ${planCard(state.plans.proposal, 'proposal')}${planCard(state.plans.confirmed, 'confirmed')}
+    ${changesHtml}
     <section class="panel panel-padding planning-section"><h2>安排时间范围</h2><p class="plan-hint">${esc(timezone)} · 最多 7 天。生成方案后需由你确认，才会替换已确认计划。</p><form id="plan-form"><div class="form-grid">${timeField('start_at', '安排开始', state.planWindow)}${timeField('end_at', '安排结束', state.planWindow)}
     <div class="field"><label for="buffer-slider">缓冲时间滑杆（每 5 分钟）</label><input type="range" id="buffer-slider" min="0" max="120" step="5" value="${esc(state.planWindow.buffer_minutes || 0)}" ${disabled()}></div>
     ${timeField('buffer_minutes', '缓冲分钟', state.planWindow, 'number')}
@@ -852,6 +881,7 @@ function render() {
   const priorProgress = root.querySelector('.review-progress')?.dataset;
   const priorStorm = root.querySelector('.sakuga-storm-wrap')?.dataset.stormRatio;
   const darkTheme = state.connected && state.settings.dark;
+  commandPalette?.syncFabVisibility();
   document.documentElement.dataset.workspaceTheme = darkTheme ? 'dark' : 'light';
   if (themeColorMeta) themeColorMeta.setAttribute('content', darkTheme ? '#12102B' : '#F7F6FC');
   const home = state.connected && state.page === 'today';
@@ -1214,6 +1244,7 @@ document.addEventListener('click', event => {
   else if (action === 'map-optimize-route') mapPlanner.optimizeRoute();
   else if (action === 'map-apply-plan') mapPlanner.applyRoutePlan();
   else if (action === 'map-reset-order') mapPlanner.resetOptimizedOrder();
+  else if (action === 'map-retry-load') mapPlanner.mountAndPlot();
   else if (action === 'timeline-date') openTimelineDate(state.todayDay);
   else if (action === 'switch-theme') revealTheme(button, () => {
     state.settings.dark = !state.settings.dark;
@@ -1619,12 +1650,22 @@ document.addEventListener('change', event => {
 });
 
 copilot = createWebCopilot({ api, state, load, loadPlans, show, setNotice, render });
+window.__lifepilotOpenDisruption = text => copilot?.openModal('disruption', { text });
 assistant = createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon });
 mapPlanner = createMapPlanner({
   api, state, esc, icon, disabled, heading, shiftDay, dayKey, updateTask, loadPlans, render, setNotice,
   openTask: id => guardNavigation(() => run(() => openTask(id)))
 });
 mapPlanner.installAutocomplete();
+commandPalette = createCommandPalette({
+  api, state, show, openQuick, copilot, assistant, mapPlanner, timezone, load, setNotice, render,
+  openTask: id => guardNavigation(() => run(() => openTask(id))),
+  toggleTheme: () => {
+    state.settings.dark = !state.settings.dark;
+    saveWorkspaceSettings(state.settings);
+    render();
+  }
+});
 render();
 sessionStorage.removeItem('lifepilot.token');
 run(async () => {

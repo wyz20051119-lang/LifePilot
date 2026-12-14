@@ -24,12 +24,28 @@ const AMAP_PLUGINS = [
   'AMap.PlaceSearch',
   'AMap.Geocoder',
   'AMap.Geolocation',
+  'AMap.CitySearch',
+  'AMap.Weather',
+  'AMap.RangingTool',
   'AMap.Walking',
   'AMap.Riding',
   'AMap.Transfer',
   'AMap.Driving',
   'AMap.Scale',
   'AMap.ToolBar'
+];
+
+const AMAP_ALL_POI_TYPES = '050000|060000|070000|080000|090000|100000|110000|120000|130000|140000|150000|160000|170000|180000|190000|200000';
+
+const NEARBY_CATEGORIES = [
+  { label: '🍜 美食', query: '美食' },
+  { label: '📦 快递', query: '菜鸟驿站' },
+  { label: '🛒 超市', query: '超市' },
+  { label: '☕ 奶茶咖啡', query: '咖啡 奶茶' },
+  { label: '🎮 电竞网咖', query: '电竞 网咖' },
+  { label: '📚 图书馆', query: '图书馆' },
+  { label: '🏥 药店医院', query: '药店 医院' },
+  { label: '🚌 公交地铁', query: '公交站 地铁站' }
 ];
 
 let lastCspViolation = '';
@@ -58,29 +74,55 @@ function loadAMapSdk(key, securityJsCode) {
       }
     };
     const timer = setTimeout(() => {
-      finish(false, new Error('高德地图 SDK 加载超时，请检查网络连接或 Key 配置。'));
+      if (window.AMap) {
+        finish(true, window.AMap);
+        return;
+      }
+      finish(false, new Error('高德地图 SDK 加载超时，请检查网络连接或点击重试。'));
     }, 15000);
-    const script = document.createElement('script');
-    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}`;
-    script.async = true;
-    script.onload = () => {
+
+    const loadPluginsSafe = () => {
       if (!window.AMap) {
         finish(false, new Error('高德地图脚本已加载但未初始化 AMap 对象，请检查 Key 是否为 Web 端 (JS API)。'));
         return;
       }
-      if (typeof window.AMap.plugin === 'function') {
-        window.AMap.plugin(AMAP_PLUGINS, () => finish(true, window.AMap));
-      } else {
+      if (typeof window.AMap.plugin !== 'function') {
+        finish(true, window.AMap);
+        return;
+      }
+      // Non-fatal 5s guard: even if one plugin stalls, still render the map!
+      const pluginGuard = setTimeout(() => finish(true, window.AMap), 5000);
+      try {
+        window.AMap.plugin(AMAP_PLUGINS, () => {
+          clearTimeout(pluginGuard);
+          finish(true, window.AMap);
+        });
+      } catch {
+        clearTimeout(pluginGuard);
         finish(true, window.AMap);
       }
     };
-    script.onerror = () => {
-      const hint = lastCspViolation
-        ? `浏览器安全策略拦截（${lastCspViolation}），请按 Ctrl+F5 强刷页面。`
-        : '无法加载高德地图脚本（https://webapi.amap.com），请检查本机网络/代理，或尝试在系统浏览器（Chrome/Edge）打开 http://127.0.0.1:8000/?page=map。';
-      finish(false, new Error(hint));
+
+    const appendScript = attempt => {
+      const script = document.createElement('script');
+      script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}`;
+      script.async = true;
+      script.onload = loadPluginsSafe;
+      script.onerror = () => {
+        script.remove();
+        if (attempt < 1 && !lastCspViolation) {
+          setTimeout(() => appendScript(attempt + 1), 800);
+          return;
+        }
+        const hint = lastCspViolation
+          ? `浏览器安全策略拦截（${lastCspViolation}），请按 Ctrl+F5 强刷页面。`
+          : '无法加载高德地图脚本（https://webapi.amap.com），可能是当前内嵌浏览器或代理限制，请点下方重试或用系统 Chrome/Edge 打开 http://127.0.0.1:8000/?page=map。';
+        finish(false, new Error(hint));
+      };
+      document.head.appendChild(script);
     };
-    document.head.appendChild(script);
+
+    appendScript(0);
   });
   return sdkPromise;
 }
@@ -131,6 +173,32 @@ function haversineMeters(lng1, lat1, lng2, lat2) {
   return Math.round(2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a))));
 }
 
+// Accurate WGS-84 -> GCJ-02 conversion to eliminate the ~500m China map offset on raw browser GPS
+function wgs84ToGcj02(lng, lat) {
+  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) {
+    return { lng, lat };
+  }
+  const a = 6378245.0;
+  const ee = 0.00669342162296594323;
+  const x = lng - 105.0;
+  const y = lat - 35.0;
+  let dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x))
+    + (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0
+    + (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0
+    + (160.0 * Math.sin(y / 12.0 * Math.PI) + 320.0 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+  let dLng = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x))
+    + (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0
+    + (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0
+    + (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+  const radLat = (lat / 180.0) * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI);
+  dLng = (dLng * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI);
+  return { lng: lng + dLng, lat: lat + dLat };
+}
+
 function markerHtml(index, selected) {
   return `<div class="amap-num-pin${selected ? ' is-selected' : ''}"><span>${index}</span></div>`;
 }
@@ -163,6 +231,14 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     cityScope: localStorage.getItem(SCOPE_STORAGE_KEY) || '',
     campusAnchor: readCampusAnchor(),
     userLocation: readUserLocation(), // { lng, lat, label, source: 'auto' | 'manual', accuracy? }
+    searchSort: 'smart', // 'smart' (高德综合排序) | 'distance' (距离优先)
+    satelliteOn: false,
+    trafficOn: false,
+    view3D: false,
+    rulerOn: false,
+    activeNearbyCat: '',
+    navPreview: null, // { dest, mode, distance, duration, steps, uri }
+    weatherInfo: null, // { city, weather, temperature, windpower, impact? }
     locating: false,
     autoLocateAttempted: false,
     pickOriginMode: false,
@@ -185,6 +261,14 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
   let infoWindow = null;
   let markerMap = new Map();
   let userLocationMarker = null;
+  let userAccuracyCircle = null;
+  let searchPinMarker = null;
+  let nearbyMarkers = [];
+  let navPolyline = null;
+  let satelliteLayer = null;
+  let roadNetLayer = null;
+  let trafficLayer = null;
+  let rangingTool = null;
   let routeOverlays = [];
   let renderSeq = 0;
 
@@ -280,20 +364,60 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       try { mapInstance.remove(userLocationMarker); } catch {}
       userLocationMarker = null;
     }
+    if (userAccuracyCircle) {
+      try { mapInstance.remove(userAccuracyCircle); } catch {}
+      userAccuracyCircle = null;
+    }
     const loc = mapState.userLocation;
     if (!loc || !Number.isFinite(loc.lng) || !Number.isFinite(loc.lat)) return null;
+
+    if (Number.isFinite(loc.accuracy) && loc.accuracy > 5 && loc.accuracy <= 2000 && AMap.Circle) {
+      userAccuracyCircle = new AMap.Circle({
+        center: [loc.lng, loc.lat],
+        radius: loc.accuracy,
+        fillColor: '#2563eb',
+        fillOpacity: 0.1,
+        strokeColor: '#2563eb',
+        strokeOpacity: 0.35,
+        strokeWeight: 1,
+        zIndex: 90
+      });
+      mapInstance.add(userAccuracyCircle);
+    }
+
     userLocationMarker = new AMap.Marker({
       position: [loc.lng, loc.lat],
-      content: `<div class="amap-user-dot" title="${esc(loc.label || '当前位置')}"><span class="amap-user-pulse"></span><span class="amap-user-core"></span></div>`,
+      content: `<div class="amap-user-dot" title="${esc(loc.label || '当前位置')}（可按住拖动微调）"><span class="amap-user-pulse"></span><span class="amap-user-core"></span></div>`,
       offset: new AMap.Pixel(-12, -12),
+      draggable: true,
+      cursor: 'move',
       zIndex: 140
     });
+    userLocationMarker.on('dragend', async ev => {
+      const pt = extractLngLat(ev?.lnglat || userLocationMarker.getPosition());
+      if (!pt) return;
+      const rev = await reverseGeocodeCity(AMap, pt.lng, pt.lat);
+      saveUserLocation({
+        lng: pt.lng,
+        lat: pt.lat,
+        city: rev?.city || loc.city || '',
+        district: rev?.district || '',
+        label: rev?.formatted ? `已校准（${rev.formatted.slice(0, 22)}）` : `已精准校准（${pt.lng.toFixed(5)}, ${pt.lat.toFixed(5)}）`,
+        accuracy: 1,
+        source: 'manual'
+      });
+      if (setNotice) setNotice('已拖动蓝点精准校准当前位置（误差 < 1 米）！');
+      mountAndPlot();
+    });
     userLocationMarker.on('click', () => {
+      const accTxt = Number.isFinite(loc.accuracy)
+        ? (loc.accuracy <= 10 ? `精度 ±${Math.round(loc.accuracy)} 米（高精度）` : `当前定位误差约 ±${Math.round(loc.accuracy)} 米（可直接拖动蓝点精准微调）`)
+        : '可直接拖动蓝点精准微调';
       if (!infoWindow) infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -18) });
-      infoWindow.setContent(`<div style="min-width:180px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
+      infoWindow.setContent(`<div style="min-width:200px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
         <div style="font-weight:700;font-size:13px;color:#1d4ed8;">📍 ${esc(loc.label || '当前位置')}</div>
-        <div style="font-size:11.5px;color:#525c6b;">${loc.source === 'manual' ? '已手动校准为路线起点' : '自动定位（多任务路线起点）'}</div>
-        <div style="font-size:11px;color:#737e8f;">${loc.lng.toFixed(5)}, ${loc.lat.toFixed(5)}</div>
+        <div style="font-size:11.5px;color:${Number.isFinite(loc.accuracy) && loc.accuracy <= 10 ? '#0f766e' : '#b45309'};">${esc(accTxt)}</div>
+        <div style="font-size:11px;color:#737e8f;">${loc.lng.toFixed(6)}, ${loc.lat.toFixed(6)}</div>
       </div>`);
       infoWindow.open(mapInstance, [loc.lng, loc.lat]);
     });
@@ -374,40 +498,75 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
 
       const tryBrowserGeo = () => new Promise(resolve => {
         if (!navigator.geolocation) return resolve(null);
-        navigator.geolocation.getCurrentPosition(
-          pos => resolve({
-            lng: pos.coords.longitude,
-            lat: pos.coords.latitude,
+        let best = null;
+        let watchId = null;
+        const finish = () => {
+          if (watchId !== null) {
+            try { navigator.geolocation.clearWatch(watchId); } catch {}
+            watchId = null;
+          }
+          clearTimeout(timer);
+          if (!best) return resolve(null);
+          const gcj = wgs84ToGcj02(best.coords.longitude, best.coords.latitude);
+          resolve({
+            lng: gcj.lng,
+            lat: gcj.lat,
             city: '',
             district: '',
-            label: '当前位置（GPS）',
-            accuracy: pos.coords.accuracy || null,
+            label: `当前位置（GPS ±${Math.round(best.coords.accuracy || 0)}m）`,
+            accuracy: best.coords.accuracy || null,
             source: 'auto'
-          }),
-          () => resolve(null),
-          { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
-        );
+          });
+        };
+        const timer = setTimeout(finish, 4500);
+        try {
+          watchId = navigator.geolocation.watchPosition(
+            pos => {
+              if (!best || (pos.coords.accuracy || 99999) < (best.coords.accuracy || 99999)) {
+                best = pos;
+              }
+              if (pos.coords.accuracy && pos.coords.accuracy <= 10) {
+                finish();
+              }
+            },
+            () => { if (!best) finish(); },
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+          );
+        } catch {
+          finish();
+        }
       });
 
-      let hit = await tryAMapGeo();
-      if (!hit) hit = await tryBrowserGeo();
+      const [amapHit, gpsHit] = await Promise.all([tryAMapGeo(), tryBrowserGeo()]);
+      // Pick whichever reading has higher accuracy (smaller radius in meters)
+      let hit = null;
+      if (amapHit && gpsHit) {
+        hit = (gpsHit.accuracy || 99999) < (amapHit.accuracy || 99999) ? gpsHit : amapHit;
+      } else {
+        hit = gpsHit || amapHit;
+      }
       if (hit) {
         if (!hit.city && AMap) {
           const rev = await reverseGeocodeCity(AMap, hit.lng, hit.lat);
           if (rev) {
             hit.city = rev.city || '';
             hit.district = rev.district || '';
-            if (rev.formatted && hit.label === '当前位置（GPS）') {
-              hit.label = `当前位置（${rev.formatted.slice(0, 24)}）`;
+            if (rev.formatted && hit.label.startsWith('当前位置（GPS')) {
+              hit.label = `当前位置（${rev.formatted.slice(0, 20)}）`;
             }
           }
         }
         saveUserLocation(hit);
         if (AMap && mapInstance) {
           renderUserLocationMarker(AMap);
-          if (panTo) mapInstance.setZoomAndCenter(15, [hit.lng, hit.lat]);
+          if (panTo) mapInstance.setZoomAndCenter(17, [hit.lng, hit.lat]);
         }
-        if (!silent && setNotice) setNotice(`已获取${hit.label}`);
+        if (!silent && setNotice) {
+          const acc = Math.round(hit.accuracy || 0);
+          setNotice(acc && acc > 15
+            ? `已定位（当前设备硬件精度约 ±${acc}m，电脑无 GPS 时可直接按住蓝色圆点拖动到精确位置）`
+            : `已高精度定位（精度 ±${acc || 5}m）：${hit.label}`);
+        }
         return hit;
       }
       if (!silent && setNotice) {
@@ -541,22 +700,28 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
 
   function resolveAnchorForScope(AMap, scope) {
     if (!scope) return Promise.resolve(null);
-    if (mapState.campusAnchor && mapState.campusAnchor.name === scope) {
+    if (mapState.campusAnchor && mapState.campusAnchor.name === scope && mapState.campusAnchor.city) {
       return Promise.resolve(mapState.campusAnchor);
     }
     return new Promise(resolve => {
       const timer = setTimeout(() => resolve(null), 5000);
       try {
         const ps = new AMap.PlaceSearch({ city: '全国', pageSize: 1 });
-        ps.search(scope, (status, result) => {
+        ps.search(scope, async (status, result) => {
           clearTimeout(timer);
           const poi = result?.poiList?.pois?.[0];
-          if (status === 'complete' && poi?.location) {
+          const pt = extractLngLat(poi?.location);
+          if (status === 'complete' && pt) {
+            let city = (poi.cityname || '').trim();
+            if (!city) {
+              const rev = await reverseGeocodeCity(AMap, pt.lng, pt.lat);
+              city = rev?.city || poi.adname || '';
+            }
             const anchor = {
               name: scope,
-              lng: poi.location.lng,
-              lat: poi.location.lat,
-              city: poi.cityname || poi.adname || ''
+              lng: pt.lng,
+              lat: pt.lat,
+              city
             };
             saveCampusAnchor(anchor);
             resolve(anchor);
@@ -571,36 +736,122 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
   }
 
-  function searchPoisWithAMap(AMap, keyword, { isScope = false, pageSize = 10 } = {}) {
-    const text = (keyword || '').trim();
-    if (!text) return Promise.resolve([]);
-    const scope = (mapState.cityScope || '').trim();
-    const userLoc = !isScope ? mapState.userLocation : null;
-    const anchor = !isScope ? mapState.campusAnchor : null;
-    const nearbyCenter = userLoc || anchor;
-    const activeCity = userLoc?.city || anchor?.city || mapState.config?.default_city || scope || '全国';
+  function isValidCityParam(val) {
+    const s = (val || '').trim();
+    if (!s || s === '全国') return false;
+    return /(市|自治州|地区|盟|区|县)$/.test(s) || /^\d{6}$/.test(s);
+  }
 
-    const mapPois = pois => (pois || [])
-      .map(p => {
+  function getEffectiveCenter() {
+    const userLoc = mapState.userLocation;
+    const anchor = mapState.campusAnchor;
+    // 1. User's explicit manual origin pin/search always wins
+    if (userLoc && userLoc.source === 'manual') return { center: userLoc, isUser: true, label: userLoc.label || '当前起点' };
+    // 2. Explicit campus/city scope beats flaky PC IP geolocation
+    if (anchor) return { center: anchor, isUser: false, label: anchor.name };
+    // 3. Live map viewport center (just like real Gaode Map: pan map -> search that area)
+    if (mapInstance && typeof mapInstance.getCenter === 'function') {
+      const mc = extractLngLat(mapInstance.getCenter());
+      if (mc && !(Math.abs(mc.lng - 116.397428) < 0.01 && Math.abs(mc.lat - 39.90923) < 0.01 && userLoc)) {
+        return { center: { lng: mc.lng, lat: mc.lat, city: userLoc?.city || '' }, isUser: false, label: '当前地图视野' };
+      }
+    }
+    if (userLoc) return { center: userLoc, isUser: true, label: userLoc.label || '当前位置' };
+    return { center: null, isUser: false, label: '' };
+  }
+
+  function detectCityWithAMap(AMap) {
+    return new Promise(resolve => {
+      if (!AMap || !AMap.CitySearch) return resolve('');
+      const timer = setTimeout(() => resolve(''), 3000);
+      try {
+        const cs = new AMap.CitySearch();
+        cs.getLocalCity((status, result) => {
+          clearTimeout(timer);
+          if (status === 'complete' && result?.city) {
+            resolve(Array.isArray(result.city) ? (result.city[0] || '') : String(result.city));
+          } else {
+            resolve('');
+          }
+        });
+      } catch {
+        clearTimeout(timer);
+        resolve('');
+      }
+    });
+  }
+
+  function searchPoisWithAMap(AMap, keyword, { isScope = false, pageSize = 16 } = {}) {
+    const rawText = (keyword || '').trim();
+    if (!rawText) return Promise.resolve([]);
+    const hasAscii = /[a-zA-Z]/.test(rawText);
+    const upperText = hasAscii ? rawText.toUpperCase() : rawText;
+    const lowerText = hasAscii ? rawText.toLowerCase() : rawText;
+    // Canonical query pair: ensures "im"/"IM", "upc"/"UPC", "kfc"/"KFC" always run identical queries
+    const primaryText = upperText;
+    const secondaryText = lowerText !== upperText ? lowerText : null;
+
+    const scope = (mapState.cityScope || '').trim();
+    const cleanScope = scope.replace(/[（(][^）)]*[）)]/g, '').trim();
+    const { center: nearbyCenter, isUser: usingUserLoc } = isScope
+      ? { center: null, isUser: false }
+      : getEffectiveCenter();
+
+    const rawCity = (usingUserLoc ? mapState.userLocation?.city : mapState.campusAnchor?.city)
+      || mapState.campusAnchor?.city
+      || mapState.userLocation?.city
+      || mapState.config?.default_city
+      || (isValidCityParam(scope) ? scope : '');
+    const activeCity = isValidCityParam(rawCity) ? rawCity : '全国';
+    const cityShort = activeCity !== '全国' ? activeCity.replace(/(市|区|县)$/, '') : '';
+
+    const cleanCategory = rawType => {
+      if (!rawType || typeof rawType !== 'string') return '';
+      const parts = rawType.split(';').map(s => s.trim()).filter(Boolean);
+      return parts[parts.length - 1] || '';
+    };
+
+    const buildFullAddress = (pname, cityname, adname, addr, name) => {
+      const region = [cityname || pname, adname].filter(Boolean).join('');
+      const detail = typeof addr === 'string' ? addr.trim() : '';
+      if (region && detail && !detail.includes(region)) return `${region} · ${detail}`;
+      if (detail) return detail;
+      if (region) return region;
+      return name || '';
+    };
+
+    const mapPois = (pois, sourceTag, ringBonus = 0) => (pois || [])
+      .map((p, idx) => {
         const pt = extractLngLat(p?.location);
         if (!p || !pt) return null;
+        const name = (p.name || rawText).trim();
+        const address = buildFullAddress(p.pname, p.cityname, p.adname, p.address, name);
         return {
-          name: p.name || text,
-          address: [p.cityname, p.adname, p.address].filter(Boolean).join(' · ') || p.name || '',
-          city: p.cityname || p.adname || '',
+          name,
+          address,
+          category: cleanCategory(p.type),
+          city: p.cityname || p.adname || p.pname || '',
           lng: pt.lng,
-          lat: pt.lat
+          lat: pt.lat,
+          _amapRank: idx,
+          _source: sourceTag,
+          _ringBonus: ringBonus
         };
       })
       .filter(Boolean);
 
-    const runPlaceSearch = (q, city) => new Promise(resolve => {
+    const runPlaceSearch = (q, city, citylimit = false, size = 18) => new Promise(resolve => {
       const timer = setTimeout(() => resolve([]), 5000);
       try {
-        const ps = new AMap.PlaceSearch({ city: city || '全国', citylimit: false, pageSize: Math.max(pageSize, 12) });
+        const ps = new AMap.PlaceSearch({
+          type: AMAP_ALL_POI_TYPES,
+          city: city || '全国',
+          citylimit: Boolean(citylimit && city && city !== '全国'),
+          pageSize: size
+        });
         ps.search(q, (status, result) => {
           clearTimeout(timer);
-          resolve(status === 'complete' ? mapPois(result?.poiList?.pois) : []);
+          resolve(status === 'complete' ? mapPois(result?.poiList?.pois, 'place', 0) : []);
         });
       } catch {
         clearTimeout(timer);
@@ -608,13 +859,17 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       }
     });
 
-    const runNearby = (q, center, radius = 3500) => new Promise(resolve => {
+    const runNearby = (q, center, radius = 2000, size = 20, ringBonus = 18) => new Promise(resolve => {
       const timer = setTimeout(() => resolve([]), 5000);
       try {
-        const ps = new AMap.PlaceSearch({ pageSize: Math.max(pageSize, 12) });
-        ps.searchNearBy(q, center, radius, (status, result) => {
+        const ps = new AMap.PlaceSearch({
+          type: AMAP_ALL_POI_TYPES,
+          pageSize: size
+        });
+        const pt = AMap.LngLat ? new AMap.LngLat(center[0], center[1]) : center;
+        ps.searchNearBy(q, pt, radius, (status, result) => {
           clearTimeout(timer);
-          resolve(status === 'complete' ? mapPois(result?.poiList?.pois) : []);
+          resolve(status === 'complete' ? mapPois(result?.poiList?.pois, 'nearby', ringBonus) : []);
         });
       } catch {
         clearTimeout(timer);
@@ -622,25 +877,34 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       }
     });
 
-    const runAutoComplete = (q, city) => new Promise(resolve => {
+    const runAutoComplete = (q, city, citylimit = false) => new Promise(resolve => {
       if (!AMap.AutoComplete) return resolve([]);
       const timer = setTimeout(() => resolve([]), 4500);
       try {
-        const ac = new AMap.AutoComplete({ city: city || '全国', citylimit: false });
+        const ac = new AMap.AutoComplete({
+          city: city || '全国',
+          citylimit: Boolean(citylimit && city && city !== '全国'),
+          datatype: 'all'
+        });
         ac.search(q, (status, result) => {
           clearTimeout(timer);
           if (status !== 'complete') return resolve([]);
           const tips = (result?.tips || [])
             .filter(t => t && t.name)
-            .slice(0, Math.max(pageSize, 12))
-            .map(t => {
+            .slice(0, 15)
+            .map((t, idx) => {
               const pt = extractLngLat(t.location);
+              const addr = [t.district, typeof t.address === 'string' ? t.address : ''].filter(Boolean).join(' · ');
               return {
-                name: t.name || q,
-                address: [t.district, t.address].filter(Boolean).join(' · ') || t.name || '',
+                name: String(t.name || q).trim(),
+                address: addr || String(t.name || ''),
+                category: '',
                 city: t.district || '',
                 lng: pt ? pt.lng : null,
-                lat: pt ? pt.lat : null
+                lat: pt ? pt.lat : null,
+                _amapRank: idx,
+                _source: 'tip',
+                _ringBonus: 0
               };
             });
           resolve(tips);
@@ -651,60 +915,123 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       }
     });
 
-    const dedupe = list => {
-      const seen = new Set();
+    const dedupeAndLimit = list => {
       const out = [];
       for (const item of list) {
-        const coordKey = Number.isFinite(item.lng) && Number.isFinite(item.lat)
-          ? `${item.lng.toFixed(4)},${item.lat.toFixed(4)}`
-          : item.address;
-        const k = `${item.name}|${coordKey}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
+        const hasCoord = Number.isFinite(item.lng) && Number.isFinite(item.lat);
+        const dupIdx = out.findIndex(existing => {
+          if (existing.name.toLowerCase() !== item.name.toLowerCase()) return false;
+          const exHas = Number.isFinite(existing.lng) && Number.isFinite(existing.lat);
+          if (hasCoord && exHas) {
+            return haversineMeters(existing.lng, existing.lat, item.lng, item.lat) < 80;
+          }
+          return existing.address === item.address || !hasCoord || !exHas;
+        });
+        if (dupIdx >= 0) {
+          const ex = out[dupIdx];
+          const exScore = (Number.isFinite(ex.lng) ? 10 : 0) + (ex.category ? 3 : 0) + (ex.address?.length || 0) * 0.05;
+          const curScore = (hasCoord ? 10 : 0) + (item.category ? 3 : 0) + (item.address?.length || 0) * 0.05;
+          if (curScore > exScore) {
+            out[dupIdx] = { ...item, _hybridScore: Math.max(ex._hybridScore || 0, item._hybridScore || 0) };
+          }
+          continue;
+        }
         out.push(item);
-        if (out.length >= pageSize) break;
       }
-      return out;
+      return out.slice(0, pageSize);
     };
 
     if (isScope) {
-      return Promise.all([runPlaceSearch(text, '全国'), runAutoComplete(text, '全国')])
-        .then(([a, b]) => dedupe([...a, ...b].filter(x => Number.isFinite(x.lng) && Number.isFinite(x.lat))));
+      return Promise.all([runPlaceSearch(primaryText, '全国', false, 15), runAutoComplete(primaryText, '全国', false)])
+        .then(([a, b]) => dedupeAndLimit([...a, ...b].filter(x => Number.isFinite(x.lng) && Number.isFinite(x.lat))));
     }
 
-    const combinedQuery = scope && !text.includes(scope) ? `${scope} ${text}` : text;
+    // Full Gaode-grade Concentric Location-Biased Strategy:
+    // Ring 1 (1.5km walking) + Ring 2 (5km campus/district) + Ring 3 (20km metro) + City AutoComplete/PlaceSearch
     const tasks = [];
+    const combinedQuery = cleanScope && !primaryText.includes(cleanScope) ? `${cleanScope} ${primaryText}` : primaryText;
     if (nearbyCenter) {
-      tasks.push(runNearby(text, [nearbyCenter.lng, nearbyCenter.lat], 3500));
-      tasks.push(runAutoComplete(text, activeCity));
-      if (combinedQuery !== text) {
-        tasks.push(runAutoComplete(combinedQuery, activeCity));
+      const centerPt = [Number(nearbyCenter.lng), Number(nearbyCenter.lat)];
+      // Ring 1: 1.5km immediate neighborhood (catches local shops, cafes, campus buildings first!)
+      tasks.push(runNearby(primaryText, centerPt, 1500, 20, 24));
+      // Ring 2: 5km surrounding district (e.g. Heyueli / Tangdaowan around UPC)
+      tasks.push(runNearby(primaryText, centerPt, 5000, 20, 16));
+      // Ring 3: 20km wider metro fallback
+      tasks.push(runNearby(primaryText, centerPt, 20000, 15, 6));
+      if (secondaryText) {
+        tasks.push(runNearby(secondaryText, centerPt, 5000, 15, 16));
       }
-      if (anchor && userLoc && (Math.abs(anchor.lng - userLoc.lng) > 0.005 || Math.abs(anchor.lat - userLoc.lat) > 0.005)) {
-        tasks.push(runNearby(text, [anchor.lng, anchor.lat], 3500));
+      // City-locked AutoComplete + PlaceSearch for fine-grained tips & named landmarks
+      tasks.push(runAutoComplete(primaryText, activeCity, activeCity !== '全国'));
+      if (activeCity !== '全国') {
+        tasks.push(runPlaceSearch(primaryText, activeCity, true, 15));
       }
-      tasks.push(runPlaceSearch(combinedQuery, activeCity));
+      if (combinedQuery !== primaryText) {
+        tasks.push(runPlaceSearch(combinedQuery, activeCity, activeCity !== '全国', 10));
+      }
     } else {
-      tasks.push(runAutoComplete(combinedQuery, activeCity));
-      tasks.push(runPlaceSearch(combinedQuery, activeCity));
+      tasks.push(runAutoComplete(combinedQuery, activeCity, activeCity !== '全国'));
+      tasks.push(runPlaceSearch(combinedQuery, activeCity, activeCity !== '全国', 15));
+      if (secondaryText) {
+        tasks.push(runAutoComplete(secondaryText, activeCity, activeCity !== '全国'));
+      }
     }
+
+    const qLower = rawText.toLowerCase();
+    const mentionsOtherCity = /(北京|上海|广州|深圳|杭州|南京|武汉|成都|重庆|西安|天津|苏州|长沙|郑州|沈阳|哈尔滨|省)/.test(rawText);
+
     return Promise.all(tasks).then(groups => {
       const merged = groups.flat();
-      if (nearbyCenter) {
-        const cLng = Number(nearbyCenter.lng);
-        const cLat = Number(nearbyCenter.lat);
-        merged.forEach(item => {
-          if (Number.isFinite(item.lng) && Number.isFinite(item.lat) && Number.isFinite(cLng) && Number.isFinite(cLat)) {
-            item.distanceM = haversineMeters(cLng, cLat, item.lng, item.lat);
-            item.nearUser = Boolean(userLoc);
-          } else {
-            item.distanceM = 1e9;
-            item.nearUser = false;
-          }
-        });
-        merged.sort((a, b) => (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9));
-      }
-      return dedupe(merged);
+      const cLng = nearbyCenter ? Number(nearbyCenter.lng) : NaN;
+      const cLat = nearbyCenter ? Number(nearbyCenter.lat) : NaN;
+
+      merged.forEach(item => {
+        if (Number.isFinite(item.lng) && Number.isFinite(item.lat) && Number.isFinite(cLng) && Number.isFinite(cLat)) {
+          item.distanceM = haversineMeters(cLng, cLat, item.lng, item.lat);
+          item.nearUser = usingUserLoc;
+        } else {
+          item.distanceM = 1e9;
+          item.nearUser = false;
+        }
+
+        // True Gaode App Hybrid Ranking:
+        // Match quality + Logarithmic Distance Decay (nearby match ALWAYS beats 25km-away match!)
+        const nLower = (item.name || '').toLowerCase();
+        let score = 0;
+        if (nLower === qLower) score += 100;
+        else if (nLower.startsWith(qLower)) score += 45;
+        else if (nLower.includes(qLower)) score += 28;
+        else score -= 15;
+
+        // Modest AMap rank & nearby-ring signal (tie-breaker, never overpowers distance!)
+        score += (item._ringBonus || 0);
+        score += Math.max(0, 12 - (item._amapRank || 0)) * 1.1;
+
+        const addrBlob = `${item.city || ''} ${item.address || ''} ${item.name || ''}`;
+        const inSameCity = Boolean(cityShort && addrBlob.includes(cityShort));
+
+        if (nearbyCenter && Number.isFinite(item.distanceM) && item.distanceM < 1e9) {
+          // Logarithmic distance decay:
+          // 200m -> -10, 1km -> -29, 3km -> -47, 10km -> -69, 30km -> -90, 500km -> -145
+          score -= 45 * Math.log10(1 + item.distanceM / 300);
+          if (!mentionsOtherCity && item.distanceM > 80000) score -= 80;
+        } else if (nearbyCenter && !inSameCity) {
+          score -= 75;
+        }
+
+        item._hybridScore = score;
+      });
+
+      const localPool = nearbyCenter && !mentionsOtherCity
+        ? merged.filter(it => it.distanceM <= 50000 || (cityShort && `${it.city || ''} ${it.address || ''}`.includes(cityShort)))
+        : merged;
+      const pool = localPool.length >= 3 ? localPool : merged;
+
+      const sorted = mapState.searchSort === 'distance' && nearbyCenter
+        ? pool.sort((a, b) => (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9) || (b._hybridScore - a._hybridScore))
+        : pool.sort((a, b) => (b._hybridScore - a._hybridScore) || ((a.distanceM ?? 1e9) - (b.distanceM ?? 1e9)));
+
+      return dedupeAndLimit(sorted);
     });
   }
 
@@ -782,27 +1109,42 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             clearTimeout(timer);
             const route = result?.routes?.[0];
             if (status !== 'complete' || !route) return fallbackEstimate();
-            const path = (route.rides || []).flatMap(seg => seg.path || []);
+            const rides = route.rides || [];
+            const path = rides.flatMap(seg => seg.path || []);
+            const steps = rides.map(seg => ({
+              instruction: seg.instruction || '沿当前道路骑行',
+              distance: Number(seg.distance) || 0,
+              time: Number(seg.time) || 0
+            }));
             done({
               distance: Number(route.distance) || straight,
               duration: Number(route.time) || Math.round(straight / 3.8),
               path: path.length >= 2 ? path : [origin, dest],
+              steps,
               sameZone: false,
               fallback: path.length < 2
             });
           });
         } else if (mode === 'transit' && AMap.Transfer) {
-          const scope = (mapState.cityScope || mapState.config?.default_city || '北京').trim();
+          const { center } = getEffectiveCenter();
+          const scope = (center?.city || mapState.campusAnchor?.city || mapState.config?.default_city || '青岛市').trim();
           const transfer = new AMap.Transfer({ city: scope, hideMarkers: true });
           transfer.search(origin, dest, (status, result) => {
             clearTimeout(timer);
             const plan = result?.plans?.[0];
             if (status !== 'complete' || !plan) return fallbackEstimate();
-            const path = (plan.segments || []).flatMap(seg => seg.transit?.path || seg.walking?.path || []);
+            const segs = plan.segments || [];
+            const path = segs.flatMap(seg => seg.transit?.path || seg.walking?.path || []);
+            const steps = segs.map(seg => ({
+              instruction: seg.instruction || seg.transit?.lines?.[0]?.name || '步行换乘',
+              distance: Number(seg.distance) || 0,
+              time: Number(seg.time) || 0
+            }));
             done({
               distance: Number(plan.distance) || straight,
               duration: Number(plan.time) || Math.round(straight / 5.5),
               path: path.length >= 2 ? path : [origin, dest],
+              steps,
               sameZone: false,
               fallback: path.length < 2
             });
@@ -813,11 +1155,18 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             clearTimeout(timer);
             const route = result?.routes?.[0];
             if (status !== 'complete' || !route) return fallbackEstimate();
-            const path = (route.steps || []).flatMap(step => step.path || []);
+            const rawSteps = route.steps || [];
+            const path = rawSteps.flatMap(step => step.path || []);
+            const steps = rawSteps.map(step => ({
+              instruction: step.instruction || '沿道路行驶',
+              distance: Number(step.distance) || 0,
+              time: Number(step.time) || 0
+            }));
             done({
               distance: Number(route.distance) || straight,
               duration: Number(route.time) || Math.round(straight / 9.0),
               path: path.length >= 2 ? path : [origin, dest],
+              steps,
               sameZone: false,
               fallback: path.length < 2
             });
@@ -828,11 +1177,18 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             clearTimeout(timer);
             const route = result?.routes?.[0];
             if (status !== 'complete' || !route) return fallbackEstimate();
-            const path = (route.steps || []).flatMap(step => step.path || []);
+            const rawSteps = route.steps || [];
+            const path = rawSteps.flatMap(step => step.path || []);
+            const steps = rawSteps.map(step => ({
+              instruction: step.instruction || '沿道路步行',
+              distance: Number(step.distance) || 0,
+              time: Number(step.time) || 0
+            }));
             done({
               distance: Number(route.distance) || straight,
               duration: Number(route.time) || Math.round(straight / 1.25),
               path: path.length >= 2 ? path : [origin, dest],
+              steps,
               sameZone: false,
               fallback: path.length < 2
             });
@@ -848,24 +1204,299 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
   }
 
-  function openStopInfoWindow(stop, index) {
+  function buildAmapNavUri(origin, dest, mode) {
+    const modeMap = { walking: 'walk', riding: 'ride', transit: 'bus', driving: 'car' };
+    const m = modeMap[mode] || 'walk';
+    const toPart = `${dest.lng},${dest.lat},${encodeURIComponent(dest.name || '目的地')}`;
+    const fromPart = origin && Number.isFinite(origin.lng) && Number.isFinite(origin.lat)
+      ? `&from=${origin.lng},${origin.lat},${encodeURIComponent(origin.label || origin.name || '我的位置')}`
+      : '';
+    return `https://uri.amap.com/navigation?to=${toPart}${fromPart}&mode=${m}&policy=1&src=lifepilot&callnative=1`;
+  }
+
+  function renderWeatherPill() {
+    const host = document.querySelector('#map-weather-pill');
+    if (!host) return;
+    const w = mapState.weatherInfo;
+    if (!w) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    host.hidden = false;
+    const imp = w.impact;
+    const isAdverse = Boolean(imp?.is_adverse);
+    const iconStr = /雨/.test(w.weather) ? '🌧️' : /雪/.test(w.weather) ? '❄️' : /阴|云/.test(w.weather) ? '⛅' : '☀️';
+    host.className = `map-weather-pill ${isAdverse ? 'is-adverse' : ''}`;
+    host.innerHTML = `<span>${iconStr} ${esc(w.city)} ${esc(w.weather)} ${w.temperature ? `${esc(w.temperature)}°C` : ''}</span>${isAdverse && imp?.affected_count ? `<button type="button" class="map-weather-act" data-weather-replan="1">⚡ ${imp.affected_count}项室外受影响 · 一键重排</button>` : ''}`;
+  }
+
+  async function refreshWeather(AMap) {
+    if (!AMap || !AMap.Weather) return;
+    const { center } = getEffectiveCenter();
+    const city = (center?.city || mapState.campusAnchor?.city || mapState.userLocation?.city || mapState.config?.default_city || '').trim();
+    if (!isValidCityParam(city)) return;
+    if (mapState.weatherInfo && mapState.weatherInfo.city === city) {
+      renderWeatherPill();
+      return;
+    }
+    try {
+      const weather = new AMap.Weather();
+      weather.getLive(city, async (err, data) => {
+        if (err || !data?.weather) return;
+        const info = {
+          city: data.city || city,
+          weather: data.weather,
+          temperature: data.temperature != null ? String(data.temperature) : '',
+          windpower: data.windPower || '',
+          impact: null
+        };
+        try {
+          info.impact = await api('/copilot/weather-check', 'POST', {
+            city: info.city,
+            weather: info.weather,
+            temperature: info.temperature,
+            windpower: info.windpower,
+            tz_name: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+          });
+        } catch {}
+        mapState.weatherInfo = info;
+        renderWeatherPill();
+      });
+    } catch {}
+  }
+
+  function applyMapLayers() {
+    if (!mapInstance || !window.AMap) return;
+    const AMap = window.AMap;
+    if (mapState.satelliteOn) {
+      if (!satelliteLayer && AMap.TileLayer?.Satellite) satelliteLayer = new AMap.TileLayer.Satellite();
+      if (!roadNetLayer && AMap.TileLayer?.RoadNet) roadNetLayer = new AMap.TileLayer.RoadNet();
+      if (satelliteLayer) mapInstance.add(satelliteLayer);
+      if (roadNetLayer) mapInstance.add(roadNetLayer);
+    } else {
+      if (satelliteLayer) { try { mapInstance.remove(satelliteLayer); } catch {} }
+      if (roadNetLayer) { try { mapInstance.remove(roadNetLayer); } catch {} }
+    }
+    if (mapState.trafficOn) {
+      if (!trafficLayer && AMap.TileLayer?.Traffic) trafficLayer = new AMap.TileLayer.Traffic({ autoRefresh: true, interval: 180 });
+      if (trafficLayer) mapInstance.add(trafficLayer);
+    } else {
+      if (trafficLayer) { try { mapInstance.remove(trafficLayer); } catch {} }
+    }
+    if (typeof mapInstance.setPitch === 'function') {
+      mapInstance.setPitch(mapState.view3D ? 50 : 0);
+    }
+    document.querySelectorAll('[data-amap-tool]').forEach(btn => {
+      const t = btn.dataset.amapTool;
+      if (t === 'satellite') btn.classList.toggle('is-active', mapState.satelliteOn);
+      else if (t === 'traffic') btn.classList.toggle('is-active', mapState.trafficOn);
+      else if (t === '3d') btn.classList.toggle('is-active', mapState.view3D);
+      else if (t === 'ruler') btn.classList.toggle('is-active', mapState.rulerOn);
+    });
+  }
+
+  function toggleRuler() {
+    if (!mapInstance || !window.AMap) return;
+    const AMap = window.AMap;
+    if (!AMap.RangingTool) {
+      if (setNotice) setNotice('测距工具正在加载，请稍后再试');
+      return;
+    }
+    if (!rangingTool) {
+      rangingTool = new AMap.RangingTool(mapInstance);
+      rangingTool.on('end', () => {
+        mapState.rulerOn = false;
+        applyMapLayers();
+      });
+    }
+    mapState.rulerOn = !mapState.rulerOn;
+    if (mapState.rulerOn) {
+      rangingTool.turnOn();
+      if (setNotice) setNotice('已开启测距：在地图上依次点击测距，双击结束。');
+    } else {
+      rangingTool.turnOff();
+    }
+    applyMapLayers();
+  }
+
+  function clearNearbyMarkers() {
+    if (mapInstance && nearbyMarkers.length) {
+      try { mapInstance.remove(nearbyMarkers); } catch {}
+    }
+    nearbyMarkers = [];
+    mapState.activeNearbyCat = '';
+    document.querySelectorAll('[data-amap-nearby]').forEach(el => el.classList.remove('is-active'));
+  }
+
+  function renderNavDrawer() {
+    const host = document.querySelector('#amap-nav-drawer');
+    if (!host) return;
+    const nav = mapState.navPreview;
+    if (!nav) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    host.hidden = false;
+    const stepsHtml = (nav.steps || []).length
+      ? `<ol class="amap-nav-steps">${nav.steps.map(s => `<li><span>${esc(s.instruction)}</span>${s.distance ? `<small>${esc(formatDistance(s.distance))}</small>` : ''}</li>`).join('')}</ol>`
+      : '<p class="amap-nav-empty">已为您在地图标出推荐路线，可点击右侧唤起高德实时语音导航。</p>';
+    host.innerHTML = `<div class="amap-nav-head">
+      <div class="amap-nav-title">
+        <strong>🧭 去「${esc(nav.dest.name)}」</strong>
+        <span>${MODE_META[nav.mode]?.label || '步行'} · ${esc(formatDistance(nav.distance))} · ${esc(formatDuration(nav.duration))}</span>
+      </div>
+      <div class="amap-nav-acts">
+        <a class="button map-mini-btn" href="${esc(nav.uri)}" target="_blank" rel="noopener noreferrer">📱 唤起高德导航</a>
+        <button type="button" class="icon-button" data-amap-nav-close="1" aria-label="关闭导航">✕</button>
+      </div>
+    </div>${stepsHtml}`;
+  }
+
+  function clearNavigation() {
+    if (mapInstance && navPolyline) {
+      try { mapInstance.remove(navPolyline); } catch {}
+    }
+    navPolyline = null;
+    mapState.navPreview = null;
+    renderNavDrawer();
+  }
+
+  async function navigateToPoi(dest) {
+    if (!dest || !Number.isFinite(dest.lng) || !Number.isFinite(dest.lat)) return;
+    if (!mapInstance || !window.AMap) return;
+    const AMap = window.AMap;
+    const { center: origin } = getEffectiveCenter();
+    const startPt = origin && Number.isFinite(origin.lng) && Number.isFinite(origin.lat)
+      ? origin
+      : extractLngLat(mapInstance.getCenter());
+    if (!startPt) return;
+
+    const mode = mapState.mode;
+    mapState.statusText = `正在规划到「${dest.name}」的${MODE_META[mode]?.label || '步行'}路线…`;
+    updateSidebarDom();
+
+    const leg = await planLegWithAMap(AMap, startPt, dest, mode);
+    clearNavigation();
+
+    if (leg.path && leg.path.length >= 2) {
+      navPolyline = new AMap.Polyline({
+        path: leg.path,
+        strokeColor: '#16a34a',
+        strokeWeight: 7,
+        strokeOpacity: 0.94,
+        lineJoin: 'round',
+        showDir: true,
+        zIndex: 135
+      });
+      mapInstance.add(navPolyline);
+      mapInstance.setFitView([navPolyline], false, [70, 70, 140, 70]);
+    }
+    mapState.navPreview = {
+      dest,
+      mode,
+      distance: leg.distance,
+      duration: leg.duration,
+      steps: leg.steps || [],
+      uri: buildAmapNavUri(startPt, dest, mode)
+    };
+    renderNavDrawer();
+    mapState.statusText = `已规划到「${dest.name}」：${formatDistance(leg.distance)} · ${formatDuration(leg.duration)}`;
+    updateSidebarDom();
+  }
+
+  function openPoiActionInfoWindow(poi) {
+    if (!mapInstance || !window.AMap || !poi) return;
+    const AMap = window.AMap;
+    const pos = [poi.lng, poi.lat];
+    const { center: origin } = getEffectiveCenter();
+    const navUri = buildAmapNavUri(origin, poi, mapState.mode);
+    const distStr = Number.isFinite(poi.distanceM) && poi.distanceM < 500000 ? ` · 距当前 ${formatDistance(poi.distanceM)}` : '';
+    window.__lifepilotLastSearchPoi = poi;
+    if (!infoWindow) infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -34) });
+    infoWindow.setContent(`<div style="min-width:230px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
+      <div style="font-weight:700;font-size:14px;margin-bottom:2px;">${esc(poi.name)}</div>
+      <div style="font-size:11.5px;color:#0f766e;margin-bottom:2px;">${esc(poi.category || '高德精选点位')}${esc(distStr)}</div>
+      <div style="font-size:12px;color:#525c6b;margin-bottom:8px;">${esc(poi.address || '')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="button map-mini-btn" data-search-pin-go="1">🧭 到这里去</button>
+        <button type="button" class="button secondary map-mini-btn" data-search-pin-origin="1">📍 设为起点</button>
+        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">📱 高德导航</a>
+      </div>
+    </div>`);
+    infoWindow.open(mapInstance, pos);
+  }
+
+  async function searchNearbyCategory(query, label) {
+    if (!mapInstance || !window.AMap) return;
+    const AMap = window.AMap;
+    clearNearbyMarkers();
+    if (!query) {
+      mapState.statusText = '已清除周边探索标记';
+      updateSidebarDom();
+      return;
+    }
+    mapState.activeNearbyCat = query;
+    document.querySelectorAll('[data-amap-nearby]').forEach(el => {
+      el.classList.toggle('is-active', el.dataset.amapNearby === query);
+    });
+    mapState.statusText = `正在搜索周边「${label || query}」…`;
+    updateSidebarDom();
+
+    const items = await searchPoisWithAMap(AMap, query, { isScope: false, pageSize: 16 });
+    const valid = items.filter(it => Number.isFinite(it.lng) && Number.isFinite(it.lat));
+    if (!valid.length) {
+      mapState.statusText = `周边暂未找到「${label || query}」`;
+      updateSidebarDom();
+      return;
+    }
+    valid.forEach((poi, idx) => {
+      const m = new AMap.Marker({
+        position: [poi.lng, poi.lat],
+        content: `<div class="amap-nearby-pin"><span>${idx + 1}</span></div>`,
+        offset: new AMap.Pixel(-13, -32),
+        zIndex: 115
+      });
+      m.on('click', () => {
+        mapInstance.panTo([poi.lng, poi.lat]);
+        openPoiActionInfoWindow(poi);
+      });
+      mapInstance.add(m);
+      nearbyMarkers.push(m);
+    });
+    mapInstance.setFitView(nearbyMarkers, false, [70, 70, 90, 70]);
+    openPoiActionInfoWindow(valid[0]);
+    mapState.statusText = `周边找到 ${valid.length} 个「${label || query}」（点击任意气泡可一键导航或设为起点）`;
+    updateSidebarDom();
+  }
+
+  function openStopInfoWindow(stop, index, { pan = true } = {}) {
     if (!mapInstance || !window.AMap) return;
     const coord = mapState.resolved.get(stop.task_id);
     if (!coord || coord.error) return;
     const AMap = window.AMap;
-    const html = `<div style="min-width:210px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
+    const { center: origin } = getEffectiveCenter();
+    const poi = { name: stop.location || stop.title, lng: coord.lng, lat: coord.lat, address: coord.address };
+    window.__lifepilotLastSearchPoi = poi;
+    const navUri = buildAmapNavUri(origin, poi, mapState.mode);
+    const html = `<div style="min-width:220px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
       <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${index}. ${esc(stop.title)}</div>
       <div style="font-size:12px;color:#496481;margin-bottom:2px;">${esc(formatTimeRange(stop))}${stop.duration_minutes ? ` · ${stop.duration_minutes} 分钟` : ''}</div>
       <div style="font-size:12px;color:#525c6b;">地点：${esc(stop.location || '未填写')}</div>
-      ${coord.address && coord.address !== stop.location ? `<div style="font-size:11px;color:#737e8f;">定位：${esc(coord.address)}</div>` : ''}
-      ${stop.venue_hours ? `<div style="font-size:11px;color:#0f766e;">开放时段：${esc(stop.venue_hours)}</div>` : ''}
+      ${coord.address && coord.address !== stop.location ? `<div style="font-size:11px;color:#737e8f;margin-bottom:6px;">定位：${esc(coord.address)}</div>` : ''}
+      ${stop.venue_hours ? `<div style="font-size:11px;color:#0f766e;margin-bottom:6px;">开放时段：${esc(stop.venue_hours)}</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+        <button type="button" class="button map-mini-btn" data-search-pin-go="1">🧭 路线指引</button>
+        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">📱 唤起高德导航</a>
+      </div>
     </div>`;
     if (!infoWindow) {
       infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -34) });
     }
     infoWindow.setContent(html);
     const pos = [coord.lng, coord.lat];
-    mapInstance.panTo(pos);
+    if (pan) mapInstance.panTo(pos);
     infoWindow.open(mapInstance, pos);
   }
 
@@ -975,7 +1606,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       const overlay = document.querySelector('#map-fallback-overlay');
       if (overlay) {
         overlay.hidden = false;
-        overlay.innerHTML = `<h3>高德地图加载受阻</h3><p>${esc(err.message)}</p>`;
+        overlay.innerHTML = `<h3>高德地图加载受阻</h3><p>${esc(err.message)}</p><button type="button" class="button secondary" data-action="map-retry-load">🔄 重新加载地图</button>`;
       }
       return;
     }
@@ -987,14 +1618,25 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     if (!mapInstance || mapContainerEl !== container) {
       mapContainerEl = container;
       mapInstance = new AMap.Map(container, {
-        zoom: 13,
-        viewMode: '2D',
-        resizeEnable: true
+        zoom: 15,
+        viewMode: '3D',
+        pitch: mapState.view3D ? 50 : 0,
+        resizeEnable: true,
+        showLabel: true,
+        showBuildingBlock: true,
+        features: ['bg', 'road', 'building', 'point']
       });
       if (AMap.Scale) mapInstance.addControl(new AMap.Scale());
-      if (AMap.ToolBar) mapInstance.addControl(new AMap.ToolBar({ position: 'RT' }));
-      const initCity = (mapState.cityScope || mapState.config.default_city || '').trim();
-      if (initCity) mapInstance.setCity(initCity);
+      if (AMap.ToolBar) mapInstance.addControl(new AMap.ToolBar({ position: 'RB' }));
+      applyMapLayers();
+      refreshWeather(AMap);
+      const { center: initCenter } = getEffectiveCenter();
+      if (initCenter && Number.isFinite(initCenter.lng) && Number.isFinite(initCenter.lat)) {
+        mapInstance.setZoomAndCenter(15, [Number(initCenter.lng), Number(initCenter.lat)]);
+      } else {
+        const initCity = (mapState.cityScope || mapState.config.default_city || '').trim();
+        if (initCity && isValidCityParam(initCity)) mapInstance.setCity(initCity);
+      }
       mapInstance.on('click', event => {
         if (!mapState.pickOriginMode || !event?.lnglat) return;
         const lng = event.lnglat.getLng();
@@ -1081,6 +1723,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
 
     if (seq !== renderSeq) return;
 
+    const fitOverlays = [];
     resolvedStops.forEach(({ stop, index, coord, checked }) => {
       const selected = stop.task_id === mapState.selectedTaskId;
       const marker = new AMap.Marker({
@@ -1098,12 +1741,24 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       mapInstance.add(marker);
       markerMap.set(stop.task_id, marker);
       overlays.push(marker);
+      fitOverlays.push(marker);
     });
 
-    if (overlays.length === 1) {
-      mapInstance.setZoomAndCenter(16, overlays[0].getPosition());
-    } else if (overlays.length > 1) {
-      mapInstance.setFitView(overlays, false, [56, 56, 56, 56]);
+    // Only include userLocationMarker in fitView if it's within 50km of the stops
+    // (prevents cross-province IP drift from zooming the map out to level 5!)
+    if (userMarker && mapState.userLocation && resolvedStops.length) {
+      const nearAnyStop = resolvedStops.some(
+        ({ coord }) => haversineMeters(mapState.userLocation.lng, mapState.userLocation.lat, coord.lng, coord.lat) <= 50000
+      );
+      if (nearAnyStop) fitOverlays.push(userMarker);
+    } else if (userMarker) {
+      fitOverlays.push(userMarker);
+    }
+
+    if (fitOverlays.length === 1) {
+      mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition());
+    } else if (fitOverlays.length > 1) {
+      mapInstance.setFitView(fitOverlays, false, [56, 56, 56, 56]);
     }
 
     const mode = mapState.mode;
@@ -1141,6 +1796,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
           mapInstance.add(polyline);
           routeOverlays.push(polyline);
           overlays.push(polyline);
+          if ((leg.distance || 0) <= 50000) fitOverlays.push(polyline);
         }
       }
 
@@ -1175,10 +1831,13 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
           mapInstance.add(polyline);
           routeOverlays.push(polyline);
           overlays.push(polyline);
+          if ((leg.distance || 0) <= 50000) fitOverlays.push(polyline);
         }
       }
-      if (overlays.length > 1) {
-        mapInstance.setFitView(overlays, false, [56, 56, 56, 56]);
+      if (fitOverlays.length === 1) {
+        mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition());
+      } else if (fitOverlays.length > 1) {
+        mapInstance.setFitView(fitOverlays, false, [56, 56, 56, 56]);
       }
     }
 
@@ -1189,7 +1848,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
 
     if (mapState.selectedTaskId) {
       const hit = resolvedStops.find(item => item.stop.task_id === mapState.selectedTaskId);
-      if (hit) openStopInfoWindow(hit.stop, hit.index);
+      if (hit) openStopInfoWindow(hit.stop, hit.index, { pan: false });
     }
   }
 
@@ -1277,6 +1936,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         <section class="panel map-canvas-panel" aria-label="高德地图视图">
           <div class="map-canvas-toolbar">
             <span id="map-canvas-status" class="map-canvas-status">${esc(mapState.statusText)}</span>
+            <span id="map-weather-pill" class="map-weather-pill" hidden></span>
             <div class="map-canvas-actions">
               <button type="button" class="button secondary" data-action="map-locate-me">📍 我的定位</button>
               <button type="button" class="button secondary" data-action="map-fit-all">适配全览</button>
@@ -1284,7 +1944,25 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             </div>
           </div>
           <div class="map-stage-wrap">
+            <div class="amap-floating-top">
+              <div class="amap-floating-search" role="search" aria-label="高德地图搜地点">
+                <span class="amap-floating-search-ico" aria-hidden="true">🔍</span>
+                <input type="text" id="map-canvas-search" class="amap-floating-search-input" placeholder="像高德地图一样搜地点、楼栋、周边…" autocomplete="off">
+              </div>
+              <div class="amap-nearby-bar" role="group" aria-label="搜周边快捷分类">
+                ${NEARBY_CATEGORIES.map(c => `<button type="button" class="amap-nearby-chip ${mapState.activeNearbyCat === c.query ? 'is-active' : ''}" data-amap-nearby="${esc(c.query)}" data-amap-label="${esc(c.label)}">${esc(c.label)}</button>`).join('')}
+                <button type="button" class="amap-nearby-chip clear" data-amap-nearby="" data-amap-label="">✕ 清除</button>
+              </div>
+            </div>
+            <div class="amap-mobile-tools" role="group" aria-label="高德地图图层与工具">
+              <button type="button" class="amap-tool-btn ${mapState.satelliteOn ? 'is-active' : ''}" data-amap-tool="satellite" title="切换卫星影像"><span>🛰️</span><small>卫星</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.trafficOn ? 'is-active' : ''}" data-amap-tool="traffic" title="实时路况拥堵"><span>🚦</span><small>路况</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.view3D ? 'is-active' : ''}" data-amap-tool="3d" title="切换 3D 建筑视角"><span>🧊</span><small>3D</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.rulerOn ? 'is-active' : ''}" data-amap-tool="ruler" title="地图测距尺"><span>📏</span><small>测距</small></button>
+              <button type="button" class="amap-tool-btn" data-action="map-locate-me" title="回到当前位置"><span>🎯</span><small>定位</small></button>
+            </div>
             <div id="amap-stage" class="baidu-map-stage ${mapState.pickOriginMode ? 'is-picking-origin' : ''}"></div>
+            <div id="amap-nav-drawer" class="amap-nav-drawer" hidden></div>
             <div id="map-fallback-overlay" class="map-fallback-overlay" ${configured && !mapState.errorText ? 'hidden' : ''}>
               <h3>${configured ? '地图暂时不可用' : '尚未配置高德地图 Key'}</h3>
               <p>${esc(mapState.errorText || '请在项目根目录 .env 文件中设置 AMAP_KEY 与 AMAP_SECURITY_JS_CODE 后重启后端服务，即可启用高德地图点位与路线规划。')}</p>
@@ -1348,7 +2026,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       el.tagName === 'INPUT' &&
       !el.disabled &&
       !el.readOnly &&
-      (el.id === 'map-city-scope' || el.id === 'map-stop-refine' || el.id === 'map-origin-search' || el.name === 'location')
+      (el.id === 'map-city-scope' || el.id === 'map-stop-refine' || el.id === 'map-origin-search' || el.id === 'map-canvas-search' || el.name === 'location')
     );
 
     function mountDropdownNear(input) {
@@ -1395,6 +2073,29 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             if (hit) resolvedPoi = { ...resolvedPoi, lng: hit.lng, lat: hit.lat, address: hit.address || resolvedPoi.address };
           }
         } catch {}
+      }
+
+      if (input.id === 'map-canvas-search') {
+        if (!Number.isFinite(resolvedPoi.lng) || !Number.isFinite(resolvedPoi.lat)) return;
+        input.value = resolvedPoi.name;
+        await cachePoi(resolvedPoi.name, resolvedPoi);
+        if (mapInstance && window.AMap) {
+          const AMap = window.AMap;
+          if (searchPinMarker) {
+            try { mapInstance.remove(searchPinMarker); } catch {}
+          }
+          const pos = [resolvedPoi.lng, resolvedPoi.lat];
+          searchPinMarker = new AMap.Marker({
+            position: pos,
+            content: '<div class="amap-search-pin"><span>★</span></div>',
+            offset: new AMap.Pixel(-15, -36),
+            zIndex: 150
+          });
+          mapInstance.add(searchPinMarker);
+          mapInstance.setZoomAndCenter(16, pos);
+          openPoiActionInfoWindow(resolvedPoi);
+        }
+        return;
       }
 
       if (input.id === 'map-origin-search') {
@@ -1490,20 +2191,34 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         if (!isScope && mapState.cityScope && (!mapState.campusAnchor || mapState.campusAnchor.name !== mapState.cityScope)) {
           await resolveAnchorForScope(AMap, mapState.cityScope);
         }
-        const items = await searchPoisWithAMap(AMap, keyword, { isScope, pageSize: 10 });
+        const items = await searchPoisWithAMap(AMap, keyword, { isScope, pageSize: 16 });
         if (seq !== searchSeq || activeInput !== input) return;
         currentItems = items;
         if (!items.length) {
           dropdown.innerHTML = `<div class="map-poi-status">未找到「${esc(keyword)}」的精确结果${!isScope && !mapState.userLocation && !mapState.cityScope ? '，可先在地图规划页开启定位或设置学校/城市范围' : ''}</div>`;
           return;
         }
-        dropdown.innerHTML = items.map((item, idx) => {
-          const distLabel = Number.isFinite(item.distanceM) && item.distanceM < 500000
-            ? ` · ${item.nearUser ? '距当前位置' : '距锚点'} ${formatDistance(item.distanceM)}`
+        const { center: activeCenter } = isScope
+          ? { center: null }
+          : getEffectiveCenter();
+        const refText = !isScope && activeCenter
+          ? `📍 ${activeCenter.city ? `${activeCenter.city} · ` : ''}${activeCenter.name || activeCenter.label || '当前视野'}（${items.length}）`
+          : `🔍 共 ${items.length} 个地点`;
+        const sortBtns = !isScope && activeCenter
+          ? `<span class="map-poi-sorts"><button type="button" class="map-poi-sort-btn ${mapState.searchSort === 'smart' ? 'is-active' : ''}" data-poi-sort="smart">综合</button><button type="button" class="map-poi-sort-btn ${mapState.searchSort === 'distance' ? 'is-active' : ''}" data-poi-sort="distance">最近</button></span>`
+          : (!isScope && !mapState.userLocation ? '<button type="button" class="map-poi-loc-btn" data-poi-locate="1">获取定位</button>' : '');
+        const headHtml = `<div class="map-poi-head"><span>${esc(refText)}</span>${sortBtns}</div>`;
+        dropdown.innerHTML = headHtml + items.map((item, idx) => {
+          const distPill = Number.isFinite(item.distanceM) && item.distanceM < 500000
+            ? `<span class="map-poi-dist">${esc(formatDistance(item.distanceM))}</span>`
             : '';
+          const catPill = item.category ? `<span class="map-poi-cat">${esc(item.category)}</span>` : '';
           return `<button type="button" class="map-poi-item" role="option" data-poi-idx="${idx}">
-            <strong>${esc(item.name)}</strong>
-            <small>${esc(item.address)}${esc(distLabel)}</small>
+            <div class="map-poi-item-top">
+              <strong>${esc(item.name)}</strong>
+              <span class="map-poi-badges">${catPill}${distPill}</span>
+            </div>
+            <small>${esc(item.address)}</small>
           </button>`;
         }).join('');
       } catch {
@@ -1518,12 +2233,75 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       debounceTimer = setTimeout(() => triggerSearch(target), 260);
     });
 
-    dropdown.addEventListener('mousedown', event => {
+    dropdown.addEventListener('mousedown', async event => {
+      const sortBtn = event.target.closest('[data-poi-sort]');
+      if (sortBtn) {
+        event.preventDefault();
+        mapState.searchSort = sortBtn.dataset.poiSort || 'smart';
+        const inp = activeInput;
+        if (inp) triggerSearch(inp);
+        return;
+      }
+      const locBtn = event.target.closest('[data-poi-locate]');
+      if (locBtn) {
+        event.preventDefault();
+        const inp = activeInput;
+        await locateMe({ silent: false, panTo: false });
+        if (inp) triggerSearch(inp);
+        return;
+      }
       const btn = event.target.closest('[data-poi-idx]');
       if (!btn) return;
       event.preventDefault();
       const item = currentItems[Number(btn.dataset.poiIdx)];
       if (item) selectItem(item);
+    });
+
+    document.addEventListener('click', async event => {
+      const toolBtn = event.target.closest('[data-amap-tool]');
+      if (toolBtn) {
+        const t = toolBtn.dataset.amapTool;
+        if (t === 'satellite') { mapState.satelliteOn = !mapState.satelliteOn; applyMapLayers(); }
+        else if (t === 'traffic') { mapState.trafficOn = !mapState.trafficOn; applyMapLayers(); }
+        else if (t === '3d') { mapState.view3D = !mapState.view3D; applyMapLayers(); }
+        else if (t === 'ruler') { toggleRuler(); }
+        return;
+      }
+      const nearbyBtn = event.target.closest('[data-amap-nearby]');
+      if (nearbyBtn) {
+        await searchNearbyCategory(nearbyBtn.dataset.amapNearby || '', nearbyBtn.dataset.amapLabel || '');
+        return;
+      }
+      if (event.target.closest('[data-weather-replan]')) {
+        const prompt = mapState.weatherInfo?.impact?.disruption_prompt;
+        if (prompt && window.__lifepilotOpenDisruption) {
+          window.__lifepilotOpenDisruption(prompt);
+        } else if (setNotice && mapState.weatherInfo?.impact?.advice) {
+          setNotice(mapState.weatherInfo.impact.advice);
+        }
+        return;
+      }
+      if (event.target.closest('[data-amap-nav-close]')) {
+        clearNavigation();
+        return;
+      }
+      const goBtn = event.target.closest('[data-search-pin-go]');
+      if (goBtn && window.__lifepilotLastSearchPoi) {
+        await navigateToPoi(window.__lifepilotLastSearchPoi);
+        return;
+      }
+      const pinBtn = event.target.closest('[data-search-pin-origin]');
+      if (!pinBtn || !window.__lifepilotLastSearchPoi) return;
+      const poi = window.__lifepilotLastSearchPoi;
+      saveUserLocation({
+        lng: poi.lng,
+        lat: poi.lat,
+        city: poi.city || '',
+        label: poi.name,
+        source: 'manual'
+      });
+      if (setNotice) setNotice(`已将「${poi.name}」设为当前起点！`);
+      await mountAndPlot();
     });
 
     document.addEventListener('keydown', event => {

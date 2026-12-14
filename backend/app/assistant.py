@@ -527,7 +527,7 @@ def _execute_tool(
             target = str(args.get('target') or 'today')
             label_map = {
                 'today': '今日总览', 'inbox': '信息收集箱', 'tasks': '我的任务',
-                'calendar': '周日历', 'plans': '生活计划', 'profile': '个人中心',
+                'calendar': '周日历', 'plans': '生活计划', 'map': '地图规划', 'profile': '个人中心',
                 'insights': '每日复盘', 'disruption': '突发重排工作台',
                 'voice': '语音助手', 'timetable': '拍课表导入', 'quick_add': '快速新增任务',
             }
@@ -584,30 +584,91 @@ def _local_fallback_reply(
     actions_executed: list[dict[str, Any]],
     client_commands: list[dict[str, Any]],
 ) -> tuple[str, bool]:
+    from .copilot import recommend_next_action
+    from .parser import extract as extract_candidates
+
     text = user_msg.strip()
     mutated = False
+
+    # 1. Smart Next-Action Advisor ("我现在最该做什么")
+    if any(k in text for k in ('最该做', '下一步', '现在做什么', '先做什么', '推荐任务', '决策')):
+        rec = recommend_next_action(tz.key)
+        primary = rec.get('primary')
+        if primary:
+            return (
+                f"{rec['free_window_label']}。\n"
+                f"最推荐立刻推进：**{primary['title']}**（{primary['reason']}）。\n"
+                f"你可以直接对我说「开启 {primary['recommended_focus_minutes']} 分钟专注」马上开干！"
+            ), False
+        return f"{rec['free_window_label']}，目前没有积压待办，可以安心休息或记一条新想法～", False
+
+    # 2. Map / Route navigation
+    if any(k in text for k in ('地图', '路线', '顺路导航', '定位')):
+        _execute_tool('open_workspace_view', {'target': 'map'}, tz, today_day, actions_executed, client_commands)
+        return '马上带你打开「地图规划」，可以直接查看当前定位并一键计算多任务最高效率顺路路线！', False
+
+    # 3. Disruption / reschedule
+    if any(k in text for k in ('突发', '临时有事', '改期', '推迟', '延后')):
+        _execute_tool('open_workspace_view', {'target': 'disruption'}, tz, today_day, actions_executed, client_commands)
+        return '已为你打开「突发变动重排」工作台，直接说一声哪里变动了就能自动生成双策略重排方案！', False
+
+    # 4. Daily Summary / Review / Insights (MUST check BEFORE create-task keywords!)
+    if any(k in text for k in ('总结', '复盘', '统计', '汇报', '重点', '安排建议')):
+        res, _ = _execute_tool('get_daily_insights', {}, tz, today_day, actions_executed, client_commands)
+        ins = res.get('insights') or {}
+        brief = ins.get('daily_brief') or {}
+        weekly = ins.get('weekly_review') or {}
+        headline = brief.get('headline') or f"当前共有 {weekly.get('pending_count', 0)} 项待办"
+        advice = brief.get('advice') or ''
+        return (
+            f"{headline}。\n"
+            f"近 7 天已完成 **{weekly.get('completed_7d', 0)}** 项任务、累计专注 **{weekly.get('total_focus_minutes', 0)}** 分钟。\n"
+            f"{advice}"
+        ).strip(), False
+
+    # 5. Focus timer
     if any(k in text for k in ('专注', '番茄', '计时')):
         m = re.search(r'(\d+)\s*分钟', text)
         mins = int(m.group(1)) if m else 25
         _execute_tool('start_focus_timer', {'minutes': mins}, tz, today_day, actions_executed, client_commands)
         return f'好嘞！已经为你拉起 {mins} 分钟沉浸专注计时，先把手机放远一点，冲！', False
-    if any(k in text for k in ('排程', '规划', '安排今天', '生成计划')):
+
+    # 6. Generate daily schedule plan
+    if any(k in text for k in ('排程', '规划', '安排今天', '生成计划', '时间线')):
         res, mutated = _execute_tool('generate_schedule_plan', {'auto_confirm': False}, tz, today_day, actions_executed, client_commands)
         return f"已经帮你生成一份时空顺路排程方案（安排 {res.get('scheduled_count', 0)} 项），带你去「生活计划」核对一下！", mutated
-    if any(k in text for k in ('新建', '添加任务', '记一条', '帮我记', '待办')):
-        cleaned = re.sub(r'^(帮我|请)?(新建|添加|记一条|记住|创建)(一条|一个)?(任务|待办)?[：:，,\s]*', '', text).strip()
-        if cleaned:
-            _, mutated = _execute_tool('create_task', {'title': cleaned}, tz, today_day, actions_executed, client_commands)
-            return f'已记下正式任务「{cleaned}」！随时可以让我顺便帮你排进今天的时间线。', mutated
+
+    # 7. Calendar / Timetable
     if any(k in text for k in ('日历', '课表')):
-        target = 'timetable' if '拍' in text else 'calendar'
+        target = 'timetable' if any(k in text for k in ('拍', '导入', '识别')) else 'calendar'
         _execute_tool('open_workspace_view', {'target': target}, tz, today_day, actions_executed, client_commands)
-        return '马上带你去看周日历安排！', False
-    if any(k in text for k in ('复盘', '统计', '总结')):
-        res, _ = _execute_tool('get_daily_insights', {}, tz, today_day, actions_executed, client_commands)
-        ins = res.get('insights') or {}
-        return f"今日已完成 {ins.get('completed_today', 0)} 项任务、累计专注 {ins.get('focus_minutes_today', 0)} 分钟；当前还有 {ins.get('pending_count', 0)} 项待办，稳扎稳打推进就好！", False
-    return '收到！当前已连接到拾序工作台（本地规则兜底模式）。你可以直接对我说「帮我记一条明天去图书馆还书」「规划今天安排」或「开启 25 分钟专注」。', False
+        return '已为你打开课表导入工作台（支持 2D OCR 与 .ics / .csv / WakeUp 文件精准导入）！' if target == 'timetable' else '马上带你去看周日历安排！', False
+
+    # 8. Smart natural-language task creation (uses parser.py to extract deadline/location/duration/priority!)
+    if any(k in text for k in ('新建', '添加任务', '记一条', '帮我记', '创建任务', '新增')):
+        cleaned = re.sub(r'^(帮我|请)?(新建|添加|记一条|记住|创建|新增)(一条|一个)?(任务|待办)?[：:，,\s]*', '', text).strip()
+        if cleaned:
+            parsed_cands = extract_candidates(cleaned, datetime.now(tz), tz.key)
+            cand = parsed_cands[0] if parsed_cands else {}
+            args: dict[str, Any] = {'title': cand.get('title') or cleaned}
+            if cand.get('deadline'):
+                args['deadline'] = cand['deadline']
+            if cand.get('location'):
+                args['location'] = cand['location']
+            if cand.get('duration_minutes'):
+                args['duration_minutes'] = cand['duration_minutes']
+            if cand.get('priority'):
+                args['priority'] = cand['priority']
+            if cand.get('tags'):
+                args['tags'] = cand['tags']
+            _, mutated = _execute_tool('create_task', args, tz, today_day, actions_executed, client_commands)
+            meta = ' · '.join(p for p in [
+                f"地点：{args['location']}" if args.get('location') else '',
+                f"预计 {args['duration_minutes']} 分钟" if args.get('duration_minutes') else '',
+            ] if p)
+            return f"已智能解析并记下任务「{args['title']}」{f'（{meta}）' if meta else ''}！随时可以让我顺便帮你排进今天的时间线。", mutated
+
+    return '收到！当前已连接到拾序智能工作台。你可以直接对我说「我现在最该做什么」「帮我记一条明晚18点去南教交报告」「打开地图规划」或「开启 25 分钟专注」。', False
 
 
 @router.post('/assistant/chat')

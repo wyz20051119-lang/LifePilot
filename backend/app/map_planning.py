@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import connect
-from .planning import current as current_plan
+from .planning import current as current_plan, record_plan_change
 from .scheduling import normalize_zone, time, venue_rule
 
 router = APIRouter(prefix='/map', tags=['map'])
@@ -558,17 +558,21 @@ def apply_route_plan(body: ApplyRoutePlanRequest):
         active = current_plan(conn)
         if active:
             data = dict(active['data'])
+            before_items = list(data.get('items') or [])
             kept_items = [
-                it for it in (data.get('items') or [])
+                it for it in before_items
                 if not (it.get('start_at') and it.get('end_at') and time(it['start_at']) < day_end and time(it['end_at']) > day_start)
             ]
             merged = sorted(kept_items + new_items, key=lambda x: x.get('start_at') or '')
             data['items'] = merged
-            data['explanation'] = body.summary or f'已按高德地图最优顺路顺序同步 {len(new_items)} 项任务'
+            reason_text = body.summary or f'已按高德地图最优顺路顺序同步 {len(new_items)} 项任务'
+            data['explanation'] = reason_text
             conn.execute('UPDATE plans SET data = %s WHERE id = %s', (Jsonb(data), active['id']))
             plan_id = str(active['id'])
+            record_plan_change(conn, active['id'], 'map_route_sync', reason_text, before_items, merged, confirmed=True)
         else:
             plan_id = str(uuid4())
+            reason_text = body.summary or f'已按高德地图最优顺路顺序创建 {len(new_items)} 项任务计划'
             data = {
                 'settings': {
                     'start_at': day_start.isoformat(),
@@ -579,11 +583,12 @@ def apply_route_plan(body: ApplyRoutePlanRequest):
                 },
                 'items': new_items,
                 'unscheduled': [],
-                'explanation': body.summary or f'已按高德地图最优顺路顺序创建 {len(new_items)} 项任务计划',
+                'explanation': reason_text,
             }
             conn.execute(
                 "INSERT INTO plans(id, status, data) VALUES (%s, 'confirmed', %s)",
                 (plan_id, Jsonb(data)),
             )
+            record_plan_change(conn, plan_id, 'map_route_sync', reason_text, [], new_items, confirmed=True)
 
     return {'ok': True, 'plan_id': plan_id, 'count': len(new_items), 'day': target_day.isoformat()}

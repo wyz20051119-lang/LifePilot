@@ -100,6 +100,78 @@ def get_plan(conn, plan_id):
     return row
 
 
+def init_plan_change_tables(conn):
+    conn.execute('''CREATE TABLE IF NOT EXISTS plan_changes (
+        id UUID PRIMARY KEY,
+        plan_id UUID REFERENCES plans(id) ON DELETE CASCADE,
+        trigger TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        affected_tasks JSONB NOT NULL DEFAULT '[]'::jsonb,
+        preserved_count INTEGER NOT NULL DEFAULT 0,
+        moved_count INTEGER NOT NULL DEFAULT 0,
+        added_count INTEGER NOT NULL DEFAULT 0,
+        removed_count INTEGER NOT NULL DEFAULT 0,
+        confirmed_by_user BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )''')
+
+
+def record_plan_change(conn, plan_id, trigger: str, reason: str, before_items: list[dict], after_items: list[dict], confirmed: bool = True):
+    init_plan_change_tables(conn)
+    before_by_id = {str(it.get('task_id')): it for it in (before_items or []) if it.get('task_id')}
+    after_by_id = {str(it.get('task_id')): it for it in (after_items or []) if it.get('task_id')}
+
+    preserved = 0
+    moved = 0
+    added = 0
+    removed = 0
+    affected: list[dict] = []
+
+    for tid, after_it in after_by_id.items():
+        before_it = before_by_id.get(tid)
+        if before_it is None:
+            added += 1
+            affected.append({
+                'task_id': tid,
+                'title': after_it.get('title') or '',
+                'change': 'added',
+                'before_start': None,
+                'after_start': after_it.get('start_at'),
+                'after_end': after_it.get('end_at'),
+            })
+        elif before_it.get('start_at') == after_it.get('start_at') and before_it.get('end_at') == after_it.get('end_at'):
+            preserved += 1
+        else:
+            moved += 1
+            affected.append({
+                'task_id': tid,
+                'title': after_it.get('title') or before_it.get('title') or '',
+                'change': 'moved',
+                'before_start': before_it.get('start_at'),
+                'before_end': before_it.get('end_at'),
+                'after_start': after_it.get('start_at'),
+                'after_end': after_it.get('end_at'),
+            })
+
+    for tid, before_it in before_by_id.items():
+        if tid not in after_by_id:
+            removed += 1
+            affected.append({
+                'task_id': tid,
+                'title': before_it.get('title') or '',
+                'change': 'removed',
+                'before_start': before_it.get('start_at'),
+                'before_end': before_it.get('end_at'),
+                'after_start': None,
+            })
+
+    conn.execute(
+        '''INSERT INTO plan_changes(id, plan_id, trigger, reason, affected_tasks, preserved_count, moved_count, added_count, removed_count, confirmed_by_user)
+           VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+        (uuid4(), plan_id, trigger, reason, Jsonb(affected[:30]), preserved, moved, added, removed, confirmed),
+    )
+
+
 def current(conn):
     return conn.execute("SELECT * FROM plans WHERE status='confirmed' ORDER BY created_at DESC,id DESC LIMIT 1").fetchone()
 
@@ -209,6 +281,33 @@ def plan_state():
         return plans
 
 
+@router.get('/plans/changes')
+def list_plan_changes(limit: int = 20):
+    safe_limit = max(1, min(limit, 50))
+    with connect() as conn:
+        init_plan_change_tables(conn)
+        rows = conn.execute(
+            'SELECT * FROM plan_changes ORDER BY created_at DESC LIMIT %s',
+            (safe_limit,),
+        ).fetchall()
+    return [
+        {
+            'id': str(r['id']),
+            'plan_id': str(r['plan_id']) if r['plan_id'] else None,
+            'trigger': r['trigger'],
+            'reason': r['reason'],
+            'affected_tasks': r['affected_tasks'] or [],
+            'preserved_count': r['preserved_count'],
+            'moved_count': r['moved_count'],
+            'added_count': r['added_count'],
+            'removed_count': r['removed_count'],
+            'confirmed_by_user': bool(r['confirmed_by_user']),
+            'created_at': r['created_at'].isoformat(),
+        }
+        for r in rows
+    ]
+
+
 @router.get('/plans/{plan_id}')
 def read_plan(plan_id: UUID):
     with connect() as conn:
@@ -251,7 +350,14 @@ def confirm_plan(plan_id: UUID, body: ConfirmChoice | None = None):
         if time(data['end_at']) <= now or any(time(item['start_at']) < now for item in data['items']):
             raise HTTPException(409, '方案开始时间已过，请重新生成方案')
         conn.execute("UPDATE plans SET status='superseded' WHERE status IN ('confirmed','draft') AND id!=%s", (plan_id,))
-        return result(conn.execute("UPDATE plans SET status='confirmed',data=%s WHERE id=%s RETURNING *", (Jsonb(data), plan_id)).fetchone())
+        saved_row = conn.execute("UPDATE plans SET status='confirmed',data=%s WHERE id=%s RETURNING *", (Jsonb(data), plan_id)).fetchone()
+        before_items = (active['data'].get('items') or []) if active else []
+        after_items = data.get('items') or []
+        trigger = 'replan_confirm' if active else 'initial_confirm'
+        strategy_label = '保留原安排（局部微调）' if option == 'stable' else '重新全局编排'
+        reason_text = data.get('summary') or data.get('explanation') or f'用户确认计划方案（{strategy_label}）'
+        record_plan_change(conn, plan_id, trigger, reason_text, before_items, after_items, confirmed=True)
+        return result(saved_row)
 
 
 @router.post('/plans/{plan_id}/reject')

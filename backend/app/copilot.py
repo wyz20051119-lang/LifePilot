@@ -1167,3 +1167,188 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
             'calibration': calibration,
         },
     }
+
+
+@router.get('/copilot/next-action')
+def recommend_next_action(tz_name: str = 'Asia/Shanghai'):
+    """Context-aware Smart Next-Action Advisor: matches pending tasks to current free window & urgency."""
+    tz_name = _valid_tz(tz_name)
+    tz = ZoneInfo(tz_name)
+    now_local = datetime.now(tz)
+    now_utc = now_local.astimezone(timezone.utc)
+    today_end = datetime.combine(now_local.date(), dt_time(23, 59), tzinfo=tz)
+
+    with connect() as conn:
+        tasks = [dict(id=str(r['id']), **r['data']) for r in conn.execute('SELECT id, data FROM tasks ORDER BY created_at DESC')]
+        upcoming_events = list(conn.execute(
+            'SELECT title, start_at, end_at FROM fixed_events WHERE end_at > %s AND start_at <= %s ORDER BY start_at LIMIT 5',
+            (now_utc, today_end),
+        ))
+
+    pending = [t for t in tasks if t.get('status') != 'done']
+    next_event = None
+    free_minutes = 180
+    free_window_label = '接下来 3 小时内无固定日程，适合深度推进核心任务'
+
+    for ev in upcoming_events:
+        ev_start = ev['start_at'].astimezone(tz)
+        ev_end = ev['end_at'].astimezone(tz)
+        if ev_start <= now_local < ev_end:
+            rem = max(1, int((ev_end - now_local).total_seconds() // 60))
+            next_event = {'title': ev['title'], 'start_at': ev_start.isoformat(), 'end_at': ev_end.isoformat(), 'in_progress': True}
+            free_minutes = 15
+            free_window_label = f'当前正在进行「{ev["title"]}」（约 {rem} 分钟后结束），仅适合穿插微任务'
+            break
+        if ev_start > now_local:
+            gap = max(1, int((ev_start - now_local).total_seconds() // 60))
+            next_event = {'title': ev['title'], 'start_at': ev_start.isoformat(), 'end_at': ev_end.isoformat(), 'in_progress': False}
+            free_minutes = gap
+            if gap < 90:
+                free_window_label = f'距离「{ev["title"]}」（{ev_start.strftime("%H:%M")}）还有 {gap} 分钟空档'
+            else:
+                free_window_label = f'距离「{ev["title"]}」（{ev_start.strftime("%H:%M")}）有 {gap // 60} 小时 {gap % 60} 分钟完整空档'
+            break
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for t in pending:
+        score = 50.0
+        reasons: list[str] = []
+        dur = int(t.get('duration_minutes') or 25)
+        if t.get('priority') == 'high':
+            score += 24.0
+            reasons.append('高优先级')
+
+        dl_raw = t.get('deadline')
+        if dl_raw:
+            try:
+                dl = parse_iso_utc(dl_raw)
+                hours_left = (dl - now_utc).total_seconds() / 3600.0
+                if hours_left < 0:
+                    score += 42.0
+                    reasons.append('已过参考截止，建议尽快清零')
+                elif hours_left <= 6:
+                    score += 36.0
+                    reasons.append(f'仅剩 {max(1, int(hours_left))} 小时截止')
+                elif hours_left <= 24:
+                    score += 22.0
+                    reasons.append('24 小时内截止')
+                elif hours_left <= 72:
+                    score += 10.0
+            except ValueError:
+                pass
+
+        if dur <= free_minutes:
+            score += 20.0
+            if free_minutes <= 45 and dur <= free_minutes:
+                score += 12.0
+                reasons.append(f'预计 {dur} 分钟，刚好塞进当前 {free_minutes} 分钟空档')
+            else:
+                reasons.append(f'预计 {dur} 分钟，当前空档充裕')
+        else:
+            score -= 10.0
+            reasons.append(f'预计 {dur} 分钟，可先用 25 分钟开启第一步')
+
+        if t.get('location'):
+            reasons.append(f'地点：{t["location"]}')
+
+        scored.append((score, {
+            'task_id': t['id'],
+            'title': t.get('title') or '未命名任务',
+            'duration_minutes': dur,
+            'recommended_focus_minutes': min(dur, max(15, min(free_minutes, 45))),
+            'location': t.get('location'),
+            'priority': t.get('priority') or 'normal',
+            'deadline': dl_raw,
+            'score': round(score, 1),
+            'reason': ' · '.join(reasons[:3]) or '综合优先级最高',
+        }))
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1]['duration_minutes']))
+    primary = scored[0][1] if scored else None
+    alternatives = [item for _, item in scored[1:3]]
+
+    return {
+        'free_minutes': free_minutes,
+        'free_window_label': free_window_label,
+        'next_event': next_event,
+        'pending_count': len(pending),
+        'primary': primary,
+        'alternatives': alternatives,
+    }
+
+
+class WeatherCheckRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    city: str = Field(default='青岛市', max_length=60)
+    weather: str = Field(min_length=1, max_length=40)
+    temperature: str | None = Field(default=None, max_length=20)
+    windpower: str | None = Field(default=None, max_length=20)
+    tz_name: str = 'Asia/Shanghai'
+
+
+OUTDOOR_HINTS = (
+    '驿站', '快递', '菜鸟', '超市', '商场', '操场', '球场', '体育场',
+    '东门', '西门', '南门', '北门', '校外', '校门', '取件', '拿快递',
+    '采购', '买菜', '公园', '步行', '骑行', '银行', '医院', '药店', '打印店',
+)
+INDOOR_HINTS = ('宿舍', '寝室', '线上', '网课', '电脑', '房间', '自习室', '室内')
+ADVERSE_WEATHER_RE = re.compile(r'雨|雪|雷|暴|冰雹|沙尘|霾|雾')
+
+
+@router.post('/copilot/weather-check')
+def check_weather_impact(body: WeatherCheckRequest):
+    """Evaluate real-time weather impact on pending outdoor tasks and prepare a one-click reschedule prompt."""
+    _valid_tz(body.tz_name)
+    w = body.weather.strip()
+    is_adverse = bool(ADVERSE_WEATHER_RE.search(w))
+    wind_num = 0
+    if body.windpower:
+        m = re.search(r'(\d+)', body.windpower)
+        if m:
+            wind_num = int(m.group(1))
+    if wind_num >= 6:
+        is_adverse = True
+
+    with connect() as conn:
+        tasks = [dict(id=str(r['id']), **r['data']) for r in conn.execute('SELECT id, data FROM tasks ORDER BY created_at DESC')]
+
+    pending = [t for t in tasks if t.get('status') != 'done']
+    affected = []
+    for t in pending:
+        blob = f"{t.get('title') or ''} {t.get('location') or ''} {t.get('notes') or ''}"
+        if any(k in blob for k in INDOOR_HINTS):
+            continue
+        if any(k in blob for k in OUTDOOR_HINTS) or (t.get('location') and len(t['location'].strip()) >= 2):
+            affected.append({
+                'task_id': t['id'],
+                'title': t.get('title') or '',
+                'location': t.get('location'),
+                'deadline': t.get('deadline'),
+            })
+
+    temp_str = f' {body.temperature}°C' if body.temperature else ''
+    if is_adverse and affected:
+        severity = 'adverse'
+        names = '、'.join(a['title'] for a in affected[:3])
+        advice = f'{body.city}当前{w}{temp_str}，检测到 {len(affected)} 项室外/外出待办（{names}）受天气影响，建议优先处理室内任务或一键顺延室外跑腿。'
+        disruption_prompt = f'现在{body.city}天气变为{w}，把室外外出任务（{names}）顺延到今天晚些时候或明天，优先安排室内任务'
+    elif is_adverse:
+        severity = 'caution'
+        advice = f'{body.city}当前{w}{temp_str}，出行请注意防雨防风，当前暂无明显受影响的室外跑腿任务。'
+        disruption_prompt = None
+    else:
+        severity = 'clear'
+        advice = f'{body.city}当前{w}{temp_str}，天气适宜外出与顺路跑腿。'
+        disruption_prompt = None
+
+    return {
+        'city': body.city,
+        'weather': w,
+        'temperature': body.temperature,
+        'is_adverse': is_adverse,
+        'severity': severity,
+        'affected_count': len(affected),
+        'affected_tasks': affected[:8],
+        'advice': advice,
+        'disruption_prompt': disruption_prompt,
+    }
