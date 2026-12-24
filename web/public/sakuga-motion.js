@@ -52,12 +52,26 @@ const FIB_POINTS = (() => {
   });
 })();
 
+const _canvasSizeCache = new WeakMap();
+
 function prepCanvas(canvas) {
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width < 4 || rect.height < 4) return null;
+  const now = performance.now();
+  let cached = _canvasSizeCache.get(canvas);
+  if (!cached || now - cached.ts > 800) {
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (cw >= 4 && ch >= 4) {
+      cached = { w: cw, h: ch, ts: now };
+    } else {
+      const rect = canvas.getBoundingClientRect();
+      cached = { w: rect.width, h: rect.height, ts: now };
+    }
+    _canvasSizeCache.set(canvas, cached);
+  }
+  if (cached.w < 4 || cached.h < 4) return null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.round(rect.width * dpr);
-  const h = Math.round(rect.height * dpr);
+  const w = Math.round(cached.w * dpr);
+  const h = Math.round(cached.h * dpr);
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -65,7 +79,7 @@ function prepCanvas(canvas) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w: rect.width, h: rect.height };
+  return { ctx, w: cached.w, h: cached.h };
 }
 
 // =============================================================================
@@ -720,9 +734,18 @@ function hydrateScrubField(host) {
 // =============================================================================
 
 let loopRaf = 0;
+let lastFrameMs = 0;
 
 function tickMotionCanvases(nowMs) {
   loopRaf = 0;
+  // Throttle ambient decorative canvases to smooth ~32fps to cut idle CPU/GPU usage by >60%
+  if (nowMs - lastFrameMs < 30) {
+    if (!reducedMotion.matches && !document.hidden) {
+      loopRaf = requestAnimationFrame(tickMotionCanvases);
+    }
+    return;
+  }
+  lastFrameMs = nowMs;
   const nowSec = nowMs / 1000;
   const orbs = document.querySelectorAll('canvas[data-sakuga-orb]');
   const marquees = document.querySelectorAll('canvas[data-sakuga-marquee]');

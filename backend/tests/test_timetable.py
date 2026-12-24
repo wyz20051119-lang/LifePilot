@@ -209,3 +209,54 @@ def test_preprocess_image_bytes_upscales_small_timetable():
     enhanced_bytes, size = preprocess_image_bytes(buf.getvalue(), enhance_timetable=True)
     assert size[0] >= 1500
     assert len(enhanced_bytes) > 0
+
+
+def test_parse_timetable_grid_merged_headers_and_paired_big_periods():
+    """Verify merged weekday header box + academic '1-2'/'第三大节' left axis + '@教室 [必修]' cleaning."""
+    boxes = [
+        # Stray "一" in top title bar that must NOT pollute weekday headers
+        _box('第十二周 一览表', 120, 8, 340, 32),
+        # Merged single OCR box for all 5 weekday headers
+        _box('周一 周二 周三 周四 周五', 150, 48, 900, 84),
+        # Paired big-slot axis ("1-2") and Chinese big-slot ("第三大节" -> 5-6)
+        _box('1-2', 20, 110, 90, 230),
+        _box('3-4', 20, 245, 90, 365),
+        _box('第三大节', 15, 390, 95, 510),
+        # Monday 1-2 with WakeUp '@' room prefix and '[必修]' tag
+        _box('[必修]高等数学A', 160, 120, 285, 160),
+        _box('@南教101', 160, 168, 285, 205),
+        _box('1-16周', 160, 208, 285, 228),
+        # Thursday 5-6 ("第三大节")
+        _box('计算机网络', 610, 405, 735, 445),
+        _box('@计通楼305', 610, 452, 735, 492),
+    ]
+    schedule = resolve_bell_schedule('upc_820')
+    tz = ZoneInfo('Asia/Shanghai')
+    events, _ = parse_timetable_grid(boxes, (1000, 700), date(2026, 12, 21), tz, schedule, target_week=12)
+    assert len(events) == 2
+    assert events[0]['title'] == '高等数学A 南教101'
+    assert events[0]['start_at'].startswith('2026-12-21T08:20')
+    assert events[0]['end_at'].startswith('2026-12-21T09:55')
+    assert events[1]['title'] == '计算机网络 计通楼305'
+    assert events[1]['start_at'].startswith('2026-12-24T14:00')
+    assert events[1]['end_at'].startswith('2026-12-24T15:35')
+
+
+def test_parse_html_academic_schedule_table():
+    from app.timetable import parse_schedule_file
+
+    html_doc = '''
+    <html><body><table>
+      <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+      <tr><td>01-02</td><td rowspan="1">大学物理<br/>1-16周<br/>@南堂202</td><td></td><td>软件工程<br/>2-16双周<br/>实验楼301</td><td></td><td></td></tr>
+    </table></body></html>
+    '''
+    schedule = resolve_bell_schedule('upc_820')
+    tz = ZoneInfo('Asia/Shanghai')
+    evs, engine = parse_schedule_file('jiaowu.html', html_doc, date(2026, 12, 21), tz, schedule, target_week=12)
+    assert engine == 'html-import-v1'
+    assert len(evs) == 2
+    assert evs[0]['title'] == '大学物理 南堂202'
+    assert evs[0]['start_at'].startswith('2026-12-21T08:20')
+    assert evs[1]['title'] == '软件工程 实验楼301'
+    assert evs[1]['start_at'].startswith('2026-12-23T08:20')

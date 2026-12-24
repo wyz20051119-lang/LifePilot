@@ -257,6 +257,16 @@ def _build_prompts(text: str, anchor: datetime, timezone: str, has_image: bool) 
     return system_prompt, '\n'.join(user_parts)
 
 
+_LLM_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _shared_llm_http() -> httpx.Client:
+    global _LLM_HTTP_CLIENT
+    if _LLM_HTTP_CLIENT is None or _LLM_HTTP_CLIENT.is_closed:
+        _LLM_HTTP_CLIENT = httpx.Client(timeout=30.0)
+    return _LLM_HTTP_CLIENT
+
+
 def call_openai_compatible_chat(
     *,
     base_url: str,
@@ -268,7 +278,8 @@ def call_openai_compatible_chat(
     image_mime: str | None = None,
     timeout: float = 25.0,
 ) -> str:
-    endpoint = base_url.rstrip('/') + '/chat/completions'
+    clean_base = base_url.rstrip('/')
+    endpoint = clean_base if clean_base.endswith('/chat/completions') else f'{clean_base}/chat/completions'
     if image_data and image_mime:
         user_content: Any = [
             {'type': 'text', 'text': user_prompt},
@@ -289,10 +300,9 @@ def call_openai_compatible_chat(
         'Authorization': f'Bearer {api_key}',
         'Content-Type': 'application/json',
     }
-    with httpx.Client(timeout=timeout) as client:
-        response = client.post(endpoint, headers=headers, json=payload)
-        response.raise_for_status()
-        body = response.json()
+    response = _shared_llm_http().post(endpoint, headers=headers, json=payload, timeout=timeout)
+    response.raise_for_status()
+    body = response.json()
     choices = body.get('choices') or []
     if not choices:
         raise ValueError('Empty choices in LLM response')

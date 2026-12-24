@@ -6,7 +6,9 @@ import binascii
 import json
 import os
 import re
+import time as time_mod
 from datetime import date, datetime, time as dt_time, timedelta, timezone
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -59,6 +61,16 @@ def _cn_to_int(raw: str) -> int | None:
     return None
 
 
+_SHARED_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _get_http_client() -> httpx.Client:
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+        _SHARED_HTTP_CLIENT = httpx.Client(timeout=30.0)
+    return _SHARED_HTTP_CLIENT
+
+
 def _call_chat_json(system_prompt: str, user_prompt: str, max_tokens: int = 1200) -> dict[str, Any] | None:
     if not is_llm_configured():
         return None
@@ -77,17 +89,17 @@ def _call_chat_json(system_prompt: str, user_prompt: str, max_tokens: int = 1200
         ],
     }
     try:
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(
-                endpoint,
-                headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            content = data['choices'][0]['message']['content']
-            parsed = _parse_json_payload(content)
-            return parsed if isinstance(parsed, dict) else None
+        resp = _get_http_client().post(
+            endpoint,
+            headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+            json=payload,
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        content = data['choices'][0]['message']['content']
+        parsed = _parse_json_payload(content)
+        return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
 
@@ -107,7 +119,7 @@ def _call_vision_json(
     model = current_vision_model()
     if not (base_url and api_key and model):
         return None
-    timeout = float(_env('LLM_TIMEOUT_SECONDS') or '30')
+    timeout = float(_env('LLM_TIMEOUT_SECONDS') or '32')
     data_uri = f'data:{image_mime};base64,{image_data}'
     payload = {
         'model': model,
@@ -125,17 +137,17 @@ def _call_vision_json(
         ],
     }
     try:
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(
-                endpoint,
-                headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            content = data['choices'][0]['message']['content']
-            parsed = _parse_json_payload(content)
-            return parsed if isinstance(parsed, dict) else None
+        resp = _get_http_client().post(
+            endpoint,
+            headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+            json=payload,
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        content = data['choices'][0]['message']['content']
+        parsed = _parse_json_payload(content)
+        return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
 
@@ -1351,4 +1363,238 @@ def check_weather_impact(body: WeatherCheckRequest):
         'affected_tasks': affected[:8],
         'advice': advice,
         'disruption_prompt': disruption_prompt,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Free-Quota External APIs: Open-Meteo Live Weather (Zero-Key) & Free Vision/OCR Hub
+# ---------------------------------------------------------------------------
+
+_WMO_WEATHER_CN: dict[int, str] = {
+    0: '晴', 1: '晴间多云', 2: '多云', 3: '阴',
+    45: '雾', 48: '雾凇',
+    51: '毛毛雨', 53: '小雨', 55: '中雨', 56: '冻毛毛雨', 57: '冻雨',
+    61: '小雨', 63: '中雨', 65: '大雨', 66: '冻雨', 67: '强冻雨',
+    71: '小雪', 73: '中雪', 75: '大雪', 77: '米雪',
+    80: '阵雨', 81: '强阵雨', 82: '暴雨',
+    85: '阵雪', 86: '强阵雪',
+    95: '雷阵雨', 96: '雷阵雨伴冰雹', 99: '强雷暴伴冰雹',
+}
+_WEATHER_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+FREE_AI_PROVIDERS: dict[str, dict[str, Any]] = {
+    'deepseek': {
+        'id': 'deepseek',
+        'name': 'DeepSeek 官方（deepseek-chat · 国内直连 · 强推理与工具调用）',
+        'kind': 'llm_text',
+        'base_url': 'https://api.deepseek.com',
+        'chat_model': 'deepseek-chat',
+        'vision_model': '',
+        'apply_url': 'https://platform.deepseek.com/api_keys',
+        'free_quota': '新号赠送体验金/超低价，驱动全站小序 AI 对话 + RapidOCR 2D 网格联合识课表',
+    },
+    'zhipu_free': {
+        'id': 'zhipu_free',
+        'name': '智谱 BigModel（GLM-4V-Flash + GLM-4-Flash 永久免费 · 国内直连）',
+        'kind': 'llm_vision',
+        'base_url': 'https://open.bigmodel.cn/api/paas/v4',
+        'chat_model': 'glm-4-flash',
+        'vision_model': 'glm-4v-flash',
+        'apply_url': 'https://open.bigmodel.cn/usercenter/apikeys',
+        'free_quota': '永久免费（视觉识课表 + 全站小序 AI 对话均免费）',
+    },
+    'siliconflow_free': {
+        'id': 'siliconflow_free',
+        'name': '硅基流动 SiliconFlow（Qwen2.5-VL-7B 免费 · 国内直连）',
+        'kind': 'llm_vision',
+        'base_url': 'https://api.siliconflow.cn/v1',
+        'chat_model': 'Qwen/Qwen2.5-7B-Instruct',
+        'vision_model': 'Qwen/Qwen2.5-VL-7B-Instruct',
+        'apply_url': 'https://cloud.siliconflow.cn/account/ak',
+        'free_quota': '开源小模型免费调用（通义千问 2.5 视觉擅长中文课表识别）',
+    },
+    'gemini_free': {
+        'id': 'gemini_free',
+        'name': 'Google Gemini AI Studio（gemini-2.5-flash 免费额度）',
+        'kind': 'llm_vision',
+        'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai',
+        'chat_model': 'gemini-2.5-flash',
+        'vision_model': 'gemini-2.5-flash',
+        'apply_url': 'https://aistudio.google.com/apikey',
+        'free_quota': '每日免费额度充裕（需本机网络可访问 Google）',
+    },
+    'baidu_ocr_free': {
+        'id': 'baidu_ocr_free',
+        'name': '百度智能云高精度含位置版 OCR（每月免费 1,000 次 · 国内直连）',
+        'kind': 'baidu_ocr',
+        'apply_url': 'https://console.bce.baidu.com/ai/#/ai/ocr/overview/index',
+        'free_quota': '通用文字识别（高精度含位置版）每月免费额度，直接增强 2D 课表网格重构',
+    },
+}
+
+
+def fetch_open_meteo_live(lat: float = 35.943, lng: float = 120.175, city: str = '青岛市') -> dict[str, Any]:
+    """Fetch real-time weather via free zero-key Open-Meteo API with 15-min memory cache."""
+    cache_key = f'{lat:.2f},{lng:.2f}'
+    now_ts = time_mod.time()
+    cached = _WEATHER_CACHE.get(cache_key)
+    if cached and now_ts - cached[0] < 900:
+        return dict(cached[1], city=city, cached=True)
+
+    url = 'https://api.open-meteo.com/v1/forecast'
+    params = {
+        'latitude': round(lat, 4),
+        'longitude': round(lng, 4),
+        'current': 'temperature_2m,weather_code,wind_speed_10m,precipitation',
+        'timezone': 'Asia/Shanghai',
+    }
+    resp = _get_http_client().get(url, params=params, timeout=8.0)
+    resp.raise_for_status()
+    cur = (resp.json() or {}).get('current') or {}
+    code = int(cur.get('weather_code', 0))
+    weather_cn = _WMO_WEATHER_CN.get(code, '多云')
+    temp_val = cur.get('temperature_2m')
+    wind_kmh = float(cur.get('wind_speed_10m') or 0.0)
+    # Approximate Beaufort wind scale from km/h
+    wind_level = '6级' if wind_kmh >= 39 else '4级' if wind_kmh >= 20 else '2级'
+    result = {
+        'provider': 'open-meteo-free',
+        'city': city,
+        'latitude': round(lat, 4),
+        'longitude': round(lng, 4),
+        'weather': weather_cn,
+        'weather_code': code,
+        'temperature': f'{temp_val:.1f}' if isinstance(temp_val, (int, float)) else None,
+        'wind_speed_kmh': round(wind_kmh, 1),
+        'windpower': wind_level,
+        'precipitation_mm': float(cur.get('precipitation') or 0.0),
+        'cached': False,
+    }
+    _WEATHER_CACHE[cache_key] = (now_ts, result)
+    return result
+
+
+@router.get('/copilot/weather-live')
+def live_weather_and_impact(lat: float = 35.943, lng: float = 120.175, city: str = '青岛市', tz_name: str = 'Asia/Shanghai'):
+    """Zero-key free real-time weather + outdoor task impact advisor."""
+    _valid_tz(tz_name)
+    try:
+        live = fetch_open_meteo_live(lat=lat, lng=lng, city=city)
+    except Exception as exc:
+        raise HTTPException(502, f'免费实时天气服务暂不可达：{exc}')
+    impact = check_weather_impact(WeatherCheckRequest(
+        city=city,
+        weather=live['weather'],
+        temperature=live['temperature'],
+        windpower=live['windpower'],
+        tz_name=tz_name,
+    ))
+    return {'live': live, 'impact': impact}
+
+
+class ConfigureFreeProviderRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    provider_id: Literal['deepseek', 'zhipu_free', 'siliconflow_free', 'gemini_free', 'baidu_ocr_free']
+    api_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=300)]
+    secret_key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
+    persist_env: bool = True
+    verify: bool = True
+
+
+def _upsert_dotenv(updates: dict[str, str]) -> None:
+    env_path = Path(__file__).resolve().parents[2] / '.env'
+    lines = env_path.read_text(encoding='utf-8').splitlines() if env_path.exists() else []
+    remaining = dict(updates)
+    new_lines: list[str] = []
+    for ln in lines:
+        stripped = ln.strip()
+        if not stripped or stripped.startswith('#') or '=' not in ln:
+            new_lines.append(ln)
+            continue
+        k = ln.split('=', 1)[0].strip()
+        if k in remaining:
+            new_lines.append(f'{k}={remaining.pop(k)}')
+        else:
+            new_lines.append(ln)
+    for k, v in remaining.items():
+        new_lines.append(f'{k}={v}')
+    env_path.write_text('\n'.join(new_lines) + '\n', encoding='utf-8')
+
+
+@router.get('/copilot/free-providers')
+def list_free_providers():
+    return {
+        'providers': list(FREE_AI_PROVIDERS.values()),
+        'status': {
+            'llm_configured': is_llm_configured(),
+            'vision_configured': is_vision_configured(),
+            'vision_model': current_vision_model(),
+            'baidu_ocr_configured': ocr.is_baidu_ocr_configured(),
+            'active_ocr_engine': ocr.available_ocr_engine(),
+        },
+    }
+
+
+@router.post('/copilot/configure-provider')
+def configure_free_provider(body: ConfigureFreeProviderRequest):
+    preset = FREE_AI_PROVIDERS[body.provider_id]
+    updates: dict[str, str] = {}
+
+    if preset['kind'] == 'baidu_ocr':
+        if not body.secret_key:
+            raise HTTPException(422, '百度智能云 OCR 需要同时填写 API Key 与 Secret Key')
+        if body.verify:
+            token = ocr._get_baidu_access_token(body.api_key, body.secret_key)
+            if not token:
+                raise HTTPException(400, '百度 OCR 密钥验证失败，请核对 API Key 与 Secret Key')
+        updates['BAIDU_OCR_API_KEY'] = body.api_key
+        updates['BAIDU_OCR_SECRET_KEY'] = body.secret_key
+    else:
+        base_url = preset['base_url']
+        chat_model = preset['chat_model']
+        vision_model = preset['vision_model']
+        if body.verify:
+            endpoint = f"{base_url.rstrip('/')}/chat/completions"
+            try:
+                resp = _get_http_client().post(
+                    endpoint,
+                    headers={'Authorization': f'Bearer {body.api_key}', 'Content-Type': 'application/json'},
+                    json={
+                        'model': chat_model,
+                        'max_tokens': 16,
+                        'messages': [{'role': 'user', 'content': '回复OK'}],
+                    },
+                    timeout=12.0,
+                )
+                resp.raise_for_status()
+            except Exception as exc:
+                raise HTTPException(400, f'免费大模型连通性验证未通过，请检查 API Key 或网络：{exc}')
+        updates['LLM_API_KEY'] = body.api_key
+        updates['LLM_BASE_URL'] = base_url
+        updates['LLM_MODEL'] = chat_model
+        if vision_model:
+            updates['LLM_VISION_MODEL'] = vision_model
+            updates['LLM_VISION_BASE_URL'] = base_url
+            updates['LLM_VISION_API_KEY'] = body.api_key
+        else:
+            # Text-only provider (e.g. DeepSeek): clear vision override unless user separately set one,
+            # so timetable import uses RapidOCR 2D Grid + DeepSeek LLM semantic refinement seamlessly.
+            os.environ.pop('LLM_VISION_MODEL', None)
+            updates['LLM_VISION_MODEL'] = ''
+
+    for k, v in updates.items():
+        os.environ[k] = v
+    if body.persist_env:
+        try:
+            _upsert_dotenv(updates)
+        except OSError:
+            pass
+
+    return {
+        'ok': True,
+        'provider_id': body.provider_id,
+        'provider_name': preset['name'],
+        'vision_configured': is_vision_configured(),
+        'vision_model': current_vision_model(),
+        'active_ocr_engine': ocr.available_ocr_engine(),
     }

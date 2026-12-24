@@ -1679,6 +1679,18 @@ body:has(.glass-shell) .editor-dialog::backdrop {
   grid-template-columns: 1.5fr 1fr;
   gap: 10px;
 }
+.tt-free-api-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sakuga-violet, #5848d6) 8%, var(--surface, #fff));
+  border: 1.4px solid color-mix(in srgb, var(--sakuga-violet, #5848d6) 28%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+}
 .tt-preset-row {
   display: flex;
   gap: 8px;

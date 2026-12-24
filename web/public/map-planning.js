@@ -1616,6 +1616,19 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     if (overlay) overlay.hidden = true;
 
     if (!mapInstance || mapContainerEl !== container) {
+      if (mapInstance && typeof mapInstance.destroy === 'function') {
+        try { mapInstance.destroy(); } catch {}
+      }
+      satelliteLayer = null;
+      roadNetLayer = null;
+      trafficLayer = null;
+      rangingTool = null;
+      infoWindow = null;
+      userLocationMarker = null;
+      userAccuracyCircle = null;
+      searchPinMarker = null;
+      nearbyMarkers = [];
+      navPolyline = null;
       mapContainerEl = container;
       mapInstance = new AMap.Map(container, {
         zoom: 15,
@@ -2020,6 +2033,16 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     let debounceTimer = null;
     let searchSeq = 0;
     let currentItems = [];
+    let activePoiIdx = -1;
+    const poiSearchCache = new Map(); // key -> { ts, items }
+
+    const syncActivePoiHighlight = () => {
+      dropdown.querySelectorAll('[data-poi-idx]').forEach(el => {
+        const isAct = Number(el.dataset.poiIdx) === activePoiIdx;
+        el.classList.toggle('is-active', isAct);
+        if (isAct) el.scrollIntoView({ block: 'nearest' });
+      });
+    };
 
     const isEligible = el => Boolean(
       el &&
@@ -2191,16 +2214,26 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         if (!isScope && mapState.cityScope && (!mapState.campusAnchor || mapState.campusAnchor.name !== mapState.cityScope)) {
           await resolveAnchorForScope(AMap, mapState.cityScope);
         }
-        const items = await searchPoisWithAMap(AMap, keyword, { isScope, pageSize: 16 });
+        const { center: activeCenter } = isScope ? { center: null } : getEffectiveCenter();
+        const cacheKey = `${isScope ? 'S' : 'P'}|${keyword.toLowerCase()}|${mapState.searchSort}|${activeCenter ? `${activeCenter.lng.toFixed(2)},${activeCenter.lat.toFixed(2)}` : 'none'}`;
+        const cachedEntry = poiSearchCache.get(cacheKey);
+        let items;
+        if (cachedEntry && Date.now() - cachedEntry.ts < 120000) {
+          items = cachedEntry.items;
+        } else {
+          items = await searchPoisWithAMap(AMap, keyword, { isScope, pageSize: 16 });
+          if (items.length) {
+            if (poiSearchCache.size > 80) poiSearchCache.clear();
+            poiSearchCache.set(cacheKey, { ts: Date.now(), items });
+          }
+        }
         if (seq !== searchSeq || activeInput !== input) return;
         currentItems = items;
+        activePoiIdx = items.length ? 0 : -1;
         if (!items.length) {
           dropdown.innerHTML = `<div class="map-poi-status">未找到「${esc(keyword)}」的精确结果${!isScope && !mapState.userLocation && !mapState.cityScope ? '，可先在地图规划页开启定位或设置学校/城市范围' : ''}</div>`;
           return;
         }
-        const { center: activeCenter } = isScope
-          ? { center: null }
-          : getEffectiveCenter();
         const refText = !isScope && activeCenter
           ? `📍 ${activeCenter.city ? `${activeCenter.city} · ` : ''}${activeCenter.name || activeCenter.label || '当前视野'}（${items.length}）`
           : `🔍 共 ${items.length} 个地点`;
@@ -2305,7 +2338,21 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
 
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !dropdown.hidden) hideDropdown();
+      if (dropdown.hidden) return;
+      if (event.key === 'Escape') {
+        hideDropdown();
+      } else if (event.key === 'ArrowDown' && currentItems.length) {
+        event.preventDefault();
+        activePoiIdx = (activePoiIdx + 1) % currentItems.length;
+        syncActivePoiHighlight();
+      } else if (event.key === 'ArrowUp' && currentItems.length) {
+        event.preventDefault();
+        activePoiIdx = (activePoiIdx - 1 + currentItems.length) % currentItems.length;
+        syncActivePoiHighlight();
+      } else if (event.key === 'Enter' && activePoiIdx >= 0 && currentItems[activePoiIdx]) {
+        event.preventDefault();
+        selectItem(currentItems[activePoiIdx]);
+      }
     });
 
     document.addEventListener('pointerdown', event => {
@@ -2328,12 +2375,25 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
   }
 
   function resetInstance() {
+    if (rangingTool && typeof rangingTool.turnOff === 'function') {
+      try { rangingTool.turnOff(); } catch {}
+    }
     if (mapInstance && typeof mapInstance.destroy === 'function') {
       try { mapInstance.destroy(); } catch {}
     }
     mapInstance = null;
     mapContainerEl = null;
     infoWindow = null;
+    userLocationMarker = null;
+    userAccuracyCircle = null;
+    searchPinMarker = null;
+    nearbyMarkers = [];
+    navPolyline = null;
+    satelliteLayer = null;
+    roadNetLayer = null;
+    trafficLayer = null;
+    rangingTool = null;
+    mapState.rulerOn = false;
     markerMap.clear();
     routeOverlays = [];
   }

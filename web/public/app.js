@@ -88,14 +88,23 @@ const localInput = value => {
 
 async function api(path, method = 'GET', body, idempotencyKey, asFile = false) {
   let response;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutMs = /^\/(sources|calendar\/import-image|assistant\/chat)/.test(path) ? 65000 : 30000;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     response = await fetch(path, {
       method, cache: 'no-store',
+      signal: controller?.signal,
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('请求响应超时，请稍后重试。');
+    }
     throw new Error('无法连接工作空间，请检查本机服务是否启动后重试。');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (response.status === 401 && state.connected) clearWorkspace();
   if (!response.ok && ([401, 409].includes(response.status) || /^\/(account|plans|calendar)\//.test(path) || path.endsWith('/update-task'))) {

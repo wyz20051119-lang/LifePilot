@@ -12,6 +12,7 @@ import psycopg
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
@@ -73,10 +74,18 @@ async def lifespan(app):
             title TEXT NOT NULL, planned_minutes INTEGER NOT NULL, actual_minutes INTEGER NOT NULL,
             outcome TEXT NOT NULL, started_at TIMESTAMPTZ NOT NULL,
             ended_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
+        # Performance indexes for frequent workspace queries
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC, id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_fixed_events_range ON fixed_events(start_at, end_at)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_plans_status_created ON plans(status, created_at DESC, id DESC)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_task_updates_task ON task_updates(task_id, created_at DESC)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_focus_sessions_ended ON focus_sessions(ended_at DESC)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_plan_changes_created ON plan_changes(created_at DESC)')
     yield
 
 
 app = FastAPI(title='拾序 LifePilot', version='0.4.0', lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 workspace_router = APIRouter(dependencies=[Depends(authorize)])
 
 
@@ -97,7 +106,8 @@ async def browser_security_headers(request, call_next):
             "font-src 'self' data: https://*.amap.com https://*.autonavi.com; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
         )
-    response.headers['Cache-Control'] = 'no-store'
+    is_static = request.url.path.endswith(('.js', '.css', '.png', '.svg', '.ico', '.woff2'))
+    response.headers['Cache-Control'] = 'no-cache' if is_static else 'no-store'
     return response
 
 

@@ -92,6 +92,11 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   let timetableShowBellEditor = false;
   let timetableTargetWeek = localStorage.getItem('lifepilot.targetWeek') || '';
   let timetableEnhanceImage = true;
+  let timetableShowFreeApi = false;
+  let freeProviderId = localStorage.getItem('lifepilot.freeProviderId') || 'zhipu_free';
+  let freeApiKey = '';
+  let freeSecretKey = '';
+  let freeApiStatus = '';
   let timetableBusy = false;
   let timetablePreview = null;
   let timetableSelected = new Set();
@@ -372,8 +377,10 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         'vision-schedule-v1': '多模态视觉直读',
         'ocr-grid-2d-v1': 'RapidOCR 2D 网格重构',
         'llm-schedule-grid-v1': 'AI + 2D 网格联合解析',
+        'llm-grid-ocr-v2': 'AI + 2D 网格联合解析',
         'llm-schedule-v1': 'AI 语义解析',
         'ics-import-v1': 'ICS 日历精准导入',
+        'html-import-v1': '教务网页 HTML 精准导入',
         'csv-import-v1': 'CSV 表格精准导入',
         'wakeup-import-v1': 'WakeUp 课表精准导入',
         'rules-schedule-v2': '节次/时间规则解析',
@@ -392,8 +399,42 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         <p class="editor-help">支持「截图/文字 OCR（2D 网格 + 高清增强 + 视觉大模型）」或「.ics / .csv / WakeUp 文件 100% 精准导入」，按当前周（${esc(state.weekStart)} 起）批量写入。</p>
         <div class="sakuga-mode-pills">
           <button type="button" class="button ${timetableMode === 'image' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="image">📸 截图 / 文字识别</button>
-          <button type="button" class="button ${timetableMode === 'file' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="file">📄 导入 .ics / .csv / WakeUp</button>
+          <button type="button" class="button ${timetableMode === 'file' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="file">📄 导入 .ics / .html / WakeUp</button>
         </div>
+        <div class="tt-free-api-strip">
+          <span>${state.health?.vision_enabled ? '🟢 已启用免费/云端视觉多模态直读' : '💡 本地 RapidOCR 2D 网格已就绪 · 可选接入免费云端视觉大模型提升复杂彩图精度'}</span>
+          <button type="button" class="button secondary tt-mini-btn" data-copilot="tt-free-api-toggle">${timetableShowFreeApi ? '收起配置' : '🎁 接入免费 API'}</button>
+        </div>
+        ${timetableShowFreeApi ? `<div class="sakuga-preview-box">
+          <strong>一键接入有免费额度的视觉大模型 / 高精度位置 OCR（免重启即刻生效）</strong>
+          <div class="field">
+            <label for="web-free-provider">选择免费服务商</label>
+            <select id="web-free-provider" class="field-input" data-copilot="free-provider-select">
+              <option value="deepseek" ${freeProviderId === 'deepseek' ? 'selected' : ''}>DeepSeek 官方 · deepseek-chat（国内直连 · 全站小序 AI + 2D OCR 联合解析）</option>
+              <option value="zhipu_free" ${freeProviderId === 'zhipu_free' ? 'selected' : ''}>智谱 BigModel · GLM-4V-Flash 视觉 + GLM-4-Flash（永久免费 · 国内直连）</option>
+              <option value="siliconflow_free" ${freeProviderId === 'siliconflow_free' ? 'selected' : ''}>硅基流动 · Qwen2.5-VL-7B 视觉（免费模型 · 国内直连）</option>
+              <option value="baidu_ocr_free" ${freeProviderId === 'baidu_ocr_free' ? 'selected' : ''}>百度智能云 · 高精度含位置版 OCR（每月免费 1000 次）</option>
+              <option value="gemini_free" ${freeProviderId === 'gemini_free' ? 'selected' : ''}>Google Gemini 2.5 Flash（免费额度 · 需代理）</option>
+            </select>
+          </div>
+          <div class="tt-config-grid">
+            <div class="field">
+              <label for="web-free-apikey">API Key</label>
+              <input id="web-free-apikey" class="field-input" type="password" placeholder="粘贴申请的免费 API Key" value="${esc(freeApiKey)}">
+            </div>
+            ${freeProviderId === 'baidu_ocr_free' ? `<div class="field">
+              <label for="web-free-secret">Secret Key（仅百度需要）</label>
+              <input id="web-free-secret" class="field-input" type="password" placeholder="百度 Secret Key" value="${esc(freeSecretKey)}">
+            </div>` : `<div class="field">
+              <label>密钥申请入口</label>
+              <a class="button secondary tt-mini-btn" target="_blank" rel="noopener noreferrer" href="${freeProviderId === 'deepseek' ? 'https://platform.deepseek.com/api_keys' : freeProviderId === 'zhipu_free' ? 'https://open.bigmodel.cn/usercenter/apikeys' : freeProviderId === 'siliconflow_free' ? 'https://cloud.siliconflow.cn/account/ak' : 'https://aistudio.google.com/apikey'}">↗ 前往官网获取 Key</a>
+            </div>`}
+          </div>
+          <div class="tt-preview-head">
+            <small class="muted">${esc(freeApiStatus || '密钥仅保存在您本机 .env（已进 .gitignore，不会上传）')}</small>
+            <button type="button" class="button tt-mini-btn" data-copilot="free-provider-save" ${timetableBusy ? 'disabled' : ''}>连接并实测激活</button>
+          </div>
+        </div>` : ''}
         <div class="tt-config-grid">
           <div class="field">
             <label for="web-timetable-preset">学校作息节次</label>
@@ -437,9 +478,9 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
           <textarea id="web-timetable-text" class="field-input" rows="3" placeholder="支持具体时间或节次，例如：&#10;周一 第1-2节 高等数学 南教101&#10;周三 14:00-15:40 软件工程实验 实验楼302">${esc(timetableText)}</textarea>
         </div>` : `
         <div class="field">
-          <label for="web-timetable-doc">选择课表文件（.ics / .csv / .wakeup_schedule）</label>
-          <input id="web-timetable-doc" class="field-input" type="file" accept=".ics,.csv,.tsv,.txt,.wakeup_schedule,.json" data-copilot="timetable-doc">
-          ${timetableFile ? `<small class="muted">已载入文件：${esc(timetableFile.name)}（${timetableFile.content.length} 字符）</small>` : '<small class="muted">从教务系统、WakeUp 课程表或系统日历导出文件，识别准确率 100%</small>'}
+          <label for="web-timetable-doc">选择课表文件（.ics / .html 教务保存网页 / .csv / .wakeup_schedule）</label>
+          <input id="web-timetable-doc" class="field-input" type="file" accept=".ics,.html,.htm,.csv,.tsv,.txt,.wakeup_schedule,.json" data-copilot="timetable-doc">
+          ${timetableFile ? `<small class="muted">已载入文件：${esc(timetableFile.name)}（${timetableFile.content.length} 字符）</small>` : '<small class="muted">支持教务系统 Ctrl+S 保存的 .html 课表网页、WakeUp 导出文件或 .ics/.csv，准确率 100%</small>'}
         </div>`}
         ${timetablePreview ? `<div class="sakuga-preview-box tt-preview-box">
           <div class="tt-preview-head">
@@ -509,6 +550,10 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (!dialog) return;
     activeModal = kind;
     if (kind === 'voice' && opts.mode) voiceMode = opts.mode;
+    if (kind === 'disruption' && typeof opts.text === 'string' && opts.text.trim()) {
+      disruptionText = opts.text.trim();
+      disruptionPreview = null;
+    }
     if (kind === 'focus' && !focus) {
       const firstPending = state.tasks.find(t => t.status !== 'done');
       startFocus({
@@ -521,7 +566,14 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (!dialog.open) dialog.showModal();
     renderIsland();
     renderModal();
-    if (kind === 'insights') {
+    if (kind === 'disruption' && typeof opts.text === 'string' && opts.text.trim()) {
+      try {
+        disruptionPreview = await api('/copilot/disruption', 'POST', { text: disruptionText, apply: false });
+        renderModal();
+      } catch (err) {
+        setNotice(err.message || '突发变动解析失败');
+      }
+    } else if (kind === 'insights') {
       try {
         insightsData = await api('/insights/daily');
         renderModal();
@@ -575,6 +627,8 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (t.id === 'web-voice-input') voiceText = t.value;
     else if (t.id === 'web-disruption-input') disruptionText = t.value;
     else if (t.id === 'web-timetable-text') timetableText = t.value;
+    else if (t.id === 'web-free-apikey') freeApiKey = t.value.trim();
+    else if (t.id === 'web-free-secret') freeSecretKey = t.value.trim();
     else if (t.id === 'web-timetable-week') {
       timetableTargetWeek = t.value.trim();
       localStorage.setItem('lifepilot.targetWeek', timetableTargetWeek);
@@ -612,14 +666,44 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (t.dataset.copilot === 'timetable-file') {
       const file = t.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        const b64 = res.includes(',') ? res.split(',')[1] : res;
-        timetableImg = { base64: b64, mime: file.type || 'image/png', name: file.name };
-        renderModal();
-      };
-      reader.readAsDataURL(file);
+      // Fast client-side downscale for huge 4K/12MP phone photos (>2000px or >1.8MB)
+      const readRaw = () => new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.readAsDataURL(file);
+      });
+      const dataUrl = await readRaw();
+      let finalB64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      let finalMime = file.type || 'image/png';
+      if (file.size > 1800000 && typeof Image === 'function') {
+        try {
+          const compressed = await new Promise(resolve => {
+            const im = new Image();
+            im.onload = () => {
+              const maxW = 1950;
+              if (im.width <= maxW && file.size <= 3500000) return resolve(null);
+              const scale = Math.min(1, maxW / Math.max(1, im.width));
+              const cv = document.createElement('canvas');
+              cv.width = Math.round(im.width * scale);
+              cv.height = Math.round(im.height * scale);
+              const ctx = cv.getContext('2d');
+              if (!ctx) return resolve(null);
+              ctx.drawImage(im, 0, 0, cv.width, cv.height);
+              resolve(cv.toDataURL('image/jpeg', 0.92));
+            };
+            im.onerror = () => resolve(null);
+            im.src = dataUrl;
+          });
+          if (compressed && compressed.includes(',')) {
+            finalB64 = compressed.split(',')[1];
+            finalMime = 'image/jpeg';
+          }
+        } catch {
+          // fallback to original
+        }
+      }
+      timetableImg = { base64: finalB64, mime: finalMime, name: file.name };
+      renderModal();
     } else if (t.dataset.copilot === 'timetable-doc') {
       const file = t.files?.[0];
       if (!file) return;
@@ -633,6 +717,11 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         }
       }
       timetableFile = { name: file.name, content };
+      renderModal();
+    } else if (t.dataset.copilot === 'free-provider-select') {
+      freeProviderId = t.value;
+      localStorage.setItem('lifepilot.freeProviderId', freeProviderId);
+      freeApiStatus = '';
       renderModal();
     } else if (t.dataset.copilot === 'timetable-preset') {
       timetableBellPreset = t.value;
@@ -759,6 +848,37 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         title: firstPending?.title || '沉浸专注时段',
         plannedMinutes: 25
       });
+    } else if (act === 'tt-free-api-toggle') {
+      timetableShowFreeApi = !timetableShowFreeApi;
+      renderModal();
+    } else if (act === 'free-provider-save') {
+      const keyVal = (dialog.querySelector('#web-free-apikey')?.value || freeApiKey).trim();
+      const secVal = (dialog.querySelector('#web-free-secret')?.value || freeSecretKey).trim();
+      if (!keyVal) {
+        freeApiStatus = '请先粘贴免费 API Key';
+        renderModal();
+        return;
+      }
+      timetableBusy = true;
+      freeApiStatus = '正在实测连通性并激活…';
+      renderModal();
+      try {
+        const res = await api('/copilot/configure-provider', 'POST', {
+          provider_id: freeProviderId,
+          api_key: keyVal,
+          secret_key: secVal || null,
+          persist_env: true,
+          verify: true
+        });
+        state.health = await api('/health').catch(() => state.health);
+        freeApiStatus = `✅ 已成功激活：${res.provider_name}`;
+        setNotice(`已连接并激活免费服务：${res.provider_name}`);
+      } catch (err) {
+        freeApiStatus = `❌ ${err.message || '连接验证失败'}`;
+      } finally {
+        timetableBusy = false;
+        renderModal();
+      }
     } else if (act === 'timetable-mode') {
       timetableMode = btn.dataset.mode || 'image';
       renderModal();

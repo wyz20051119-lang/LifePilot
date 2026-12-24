@@ -548,7 +548,11 @@ def _execute_tool(
         return {'ok': False, 'error': str(exc)}, mutated
 
 
+_ASSISTANT_HTTP_CLIENT: httpx.Client | None = None
+
+
 def _call_deepseek_with_tools(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    global _ASSISTANT_HTTP_CLIENT
     if not is_llm_configured():
         return None
     base_url = _env('LLM_BASE_URL').rstrip('/')
@@ -565,14 +569,16 @@ def _call_deepseek_with_tools(messages: list[dict[str, Any]]) -> dict[str, Any] 
         'tool_choice': 'auto',
     }
     try:
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(
-                endpoint,
-                headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-                json=payload,
-            )
-            resp.raise_for_status()
-            return resp.json()
+        if _ASSISTANT_HTTP_CLIENT is None or _ASSISTANT_HTTP_CLIENT.is_closed:
+            _ASSISTANT_HTTP_CLIENT = httpx.Client(timeout=30.0)
+        resp = _ASSISTANT_HTTP_CLIENT.post(
+            endpoint,
+            headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+            json=payload,
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        return resp.json()
     except Exception:
         return None
 

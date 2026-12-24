@@ -411,7 +411,8 @@
 }
 
 .map-poi-item:hover,
-.map-poi-item:focus-visible {
+.map-poi-item:focus-visible,
+.map-poi-item.is-active {
   background: color-mix(in srgb, var(--accent, #496481) 12%, transparent);
   outline: none;
 }

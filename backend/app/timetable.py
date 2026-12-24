@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import html.parser
 import io
 import json
 import re
@@ -152,36 +153,77 @@ def week_matches(text: str, target_week: int | None) -> bool:
     return (target_week in allowed) if allowed else True
 
 
+_CN_PERIOD_MAP = {
+    '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6,
+    '七': 7, '八': 8, '九': 9, '十': 10, '十一': 11, '十二': 12,
+}
+
+
 def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tuple[dict[int, float], float]:
-    """Locate weekday columns (0..6 -> center x) and header bottom y."""
-    top_limit = img_h * 0.28
-    found: dict[int, tuple[float, float]] = {}  # weekday -> (cx, y_max)
+    """Locate weekday columns (0..6 -> center x) and header bottom y using row-band clustering & merged-box splitting."""
+    top_limit = img_h * 0.32
+    candidates: list[tuple[int, float, float, float]] = []  # (wd, cx, cy, y_max)
+
     for b in boxes:
         if b['cy'] > top_limit:
             continue
         txt = b['text'].strip()
+        if not txt:
+            continue
+
+        # 1. Check if OCR merged multiple weekday headers into one wide box (e.g. "周一 周二 周三 周四 周五")
+        multi = list(re.finditer(r'(?:星期|周)([一二三四五六日天])', txt))
+        if len(multi) >= 2:
+            span_w = max(1.0, b['x_max'] - b['x_min'])
+            n_m = len(multi)
+            for idx_m, m in enumerate(multi):
+                wd = WEEKDAY_MAP[m.group(1)]
+                est_cx = b['x_min'] + span_w * ((idx_m + 0.5) / n_m)
+                candidates.append((wd, est_cx, b['cy'], b['y_max']))
+            continue
+
+        # 2. Single explicit weekday ("周一", "星期二", "周一 12/14")
         m = re.search(r'(?:星期|周)([一二三四五六日天])', txt)
         wd: int | None = None
         if m:
             wd = WEEKDAY_MAP[m.group(1)]
-        elif txt in ('一', '二', '三', '四', '五', '六', '日') and b['x_min'] > img_w * 0.12:
-            wd = WEEKDAY_MAP[txt]
         else:
-            low = txt.lower()
-            for key in ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'):
-                if low == key or low.startswith(key):
-                    wd = WEEKDAY_MAP[key]
-                    break
-        if wd is not None and wd not in found:
-            found[wd] = (b['cx'], b['y_max'])
+            # Bare single CJK weekday ("一", "二", or "一\n14")
+            first_tok = re.split(r'[\s/\d]+', txt)[0]
+            if first_tok in ('一', '二', '三', '四', '五', '六', '日', '天') and len(txt) <= 6 and b['x_min'] > img_w * 0.08:
+                wd = WEEKDAY_MAP[first_tok]
+            else:
+                low = first_tok.lower()
+                for key in ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'):
+                    if low == key or low.startswith(key):
+                        wd = WEEKDAY_MAP[key]
+                        break
+        if wd is not None:
+            candidates.append((wd, b['cx'], b['cy'], b['y_max']))
 
-    if len(found) < 3:
+    if not candidates:
         return {}, 0.0
 
-    header_bottom = max(v[1] for v in found.values())
-    # Linearly interpolate missing weekday columns if at least 3 headers were detected
-    sorted_wds = sorted(found.keys())
-    col_x: dict[int, float] = {wd: found[wd][0] for wd in sorted_wds}
+    # Cluster candidates by horizontal y-band so stray "一"/"二" in top title bar never pollute headers
+    band_tol = max(18.0, img_h * 0.04)
+    best_band: dict[int, tuple[float, float]] = {}
+    for _, _, ref_cy, _ in candidates:
+        band: dict[int, tuple[float, float]] = {}
+        for wd, cx, cy, y_max in sorted(candidates, key=lambda item: abs(item[2] - ref_cy)):
+            if abs(cy - ref_cy) <= band_tol and wd not in band:
+                band[wd] = (cx, y_max)
+        # Ensure weekday x-coordinates increase monotonically
+        wds = sorted(band.keys())
+        monotonic = all(band[wds[i]][0] < band[wds[i + 1]][0] for i in range(len(wds) - 1))
+        if monotonic and len(band) > len(best_band):
+            best_band = band
+
+    if len(best_band) < 3:
+        return {}, 0.0
+
+    header_bottom = max(v[1] for v in best_band.values())
+    sorted_wds = sorted(best_band.keys())
+    col_x: dict[int, float] = {wd: best_band[wd][0] for wd in sorted_wds}
     diffs = [
         (col_x[sorted_wds[i + 1]] - col_x[sorted_wds[i]]) / (sorted_wds[i + 1] - sorted_wds[i])
         for i in range(len(sorted_wds) - 1)
@@ -191,7 +233,7 @@ def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tu
         step = sorted(diffs)[len(diffs) // 2]
         ref_wd = sorted_wds[0]
         ref_x = col_x[ref_wd]
-        max_wd = 6 if (max(sorted_wds) >= 5 or ref_x + step * 6 < img_w * 1.05) else 4
+        max_wd = 6 if (max(sorted_wds) >= 5 or ref_x + step * 6 < img_w * 1.03) else 4
         for wd in range(0, max_wd + 1):
             if wd not in col_x:
                 est = ref_x + (wd - ref_wd) * step
@@ -208,27 +250,79 @@ def _detect_period_rows(
     first_col_left: float,
     max_periods: int,
 ) -> dict[int, tuple[float, float]]:
-    """Detect left-axis period rows (1..N -> (y_top, y_bottom))."""
-    axis_limit_x = max(img_w * 0.14, first_col_left)
+    """Detect left-axis period rows supporting single digits, WakeUp '1 08:20', paired '1-2'/'第一大节', and CJK numerals."""
+    axis_limit_x = max(img_w * 0.15, first_col_left)
     anchors: dict[int, float] = {}
+    paired_centers: list[tuple[int, int, float]] = []  # (p1, p2, cy)
+
     for b in boxes:
         if b['cy'] <= header_bottom or b['cx'] > axis_limit_x:
             continue
         txt = b['text'].strip()
-        m = re.match(r'^第?(\d{1,2})节?$', txt)
-        if m:
-            p = int(m.group(1))
+        if not txt:
+            continue
+
+        # 1. Paired big-slot label in academic systems: "1-2", "01-02", "第1-2节", "上午1-2"
+        m_pair = re.search(r'(?:^|[第上午下午晚上\s])0?(\d{1,2})\s*[-–—~]\s*0?(\d{1,2})\s*节?$', txt)
+        if m_pair:
+            p1, p2 = int(m_pair.group(1)), int(m_pair.group(2))
+            if 1 <= p1 < p2 <= max_periods and (p2 - p1) <= 3:
+                paired_centers.append((p1, p2, b['cy']))
+                continue
+
+        # 2. "第一大节" .. "第六大节" (each big slot = 2 periods)
+        m_big = re.match(r'^第([一二三四五六])大节$', txt)
+        if m_big:
+            big_idx = _CN_PERIOD_MAP[m_big.group(1)]
+            p1, p2 = big_idx * 2 - 1, big_idx * 2
+            if p2 <= max_periods:
+                paired_centers.append((p1, p2, b['cy']))
+                continue
+
+        # 3. Single period with optional WakeUp clock timestamp ("1", "第1节", "1 08:20", "01\n08:20-09:05")
+        m_single = re.match(r'^第?0?(\d{1,2})节?(?:\s+\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?)?$', txt)
+        if m_single:
+            p = int(m_single.group(1))
+            if 1 <= p <= max_periods and p not in anchors:
+                anchors[p] = b['cy']
+                continue
+
+        # 4. Chinese numeral period ("一".."十二" or "第一节".."第十二节")
+        m_cn = re.match(r'^第?([十一二三四五六七八九]{1,3})节?$', txt)
+        if m_cn and m_cn.group(1) in _CN_PERIOD_MAP:
+            p = _CN_PERIOD_MAP[m_cn.group(1)]
             if 1 <= p <= max_periods and p not in anchors:
                 anchors[p] = b['cy']
 
     body_top = header_bottom + 4.0
     body_bottom = max([b['y_max'] for b in boxes if b['y_min'] > header_bottom] or [img_h])
-    if len(anchors) >= 3:
+
+    # Estimate true single-period row height from all axis observations (single + paired midpoints)
+    obs: list[tuple[float, float]] = [(float(p), cy) for p, cy in anchors.items()]
+    for p1, p2, cy in paired_centers:
+        obs.append(((p1 + p2) / 2.0, cy))
+    obs.sort(key=lambda item: item[0])
+
+    if len(obs) >= 2:
+        obs_diffs = [
+            (obs[i + 1][1] - obs[i][1]) / (obs[i + 1][0] - obs[i][0])
+            for i in range(len(obs) - 1)
+            if obs[i + 1][0] > obs[i][0] and obs[i + 1][1] > obs[i][1]
+        ]
+        est_row_h = sorted(obs_diffs)[len(obs_diffs) // 2] if obs_diffs else max(24.0, (body_bottom - body_top) / max_periods)
+    else:
+        est_row_h = max(24.0, (body_bottom - body_top) / min(max_periods, 10))
+
+    for p1, p2, cy in paired_centers:
+        mid_p = (p1 + p2) / 2.0
+        for p in range(p1, p2 + 1):
+            anchors.setdefault(p, cy + (p - mid_p) * est_row_h)
+    if len(anchors) >= 2:
         sorted_ps = sorted(anchors.keys())
         diffs = [
             (anchors[sorted_ps[i + 1]] - anchors[sorted_ps[i]]) / (sorted_ps[i + 1] - sorted_ps[i])
             for i in range(len(sorted_ps) - 1)
-            if sorted_ps[i + 1] > sorted_ps[i]
+            if sorted_ps[i + 1] > sorted_ps[i] and anchors[sorted_ps[i + 1]] > anchors[sorted_ps[i]]
         ]
         row_h = sorted(diffs)[len(diffs) // 2] if diffs else max(24.0, (body_bottom - body_top) / max_periods)
         ref_p = sorted_ps[0]
@@ -240,7 +334,6 @@ def _detect_period_rows(
                 rows[p] = (cy - row_h * 0.5, cy + row_h * 0.5)
         return rows
 
-    # Fallback: divide vertical body evenly into 10 periods
     n_rows = min(max_periods, 10)
     row_h = max(24.0, (body_bottom - body_top) / n_rows)
     return {p: (body_top + (p - 1) * row_h, body_top + p * row_h) for p in range(1, n_rows + 1)}
@@ -249,17 +342,17 @@ def _detect_period_rows(
 def _clean_course_title(lines: list[str]) -> str:
     kept: list[str] = []
     for ln in lines:
-        s = ln.strip()
+        s = ln.strip().lstrip('@*◇★●■◆▶')
+        s = re.sub(r'[\[【\(（](?:必修|选修|限选|任选|公选|考查|考试)[\]】\)）]', '', s).strip()
         if not s:
             continue
-        # Drop pure week/period metadata lines from the main title if we already have a course name
-        if kept and re.match(r'^[\[\(（]?\d{1,2}[-–—~,，\d\s]*周[\]\)）]?(?:单|双)?$', s):
+        if kept and re.match(r'^[\[\(（]?\d{1,2}[-–—~,，、\d\s]*[单双]?周(?:\([单双]\)|（[单双]）|[单双]周?)?[\]\)）]?$', s):
             continue
         if kept and re.match(r'^第?\d{1,2}[-–—~]\d{1,2}节$', s):
             continue
         kept.append(s)
     title = ' '.join(kept)
-    title = re.sub(r'\s+', ' ', title).strip(' -|·@')
+    title = re.sub(r'\s+', ' ', title).strip(' -|·@*')
     return title[:140]
 
 
@@ -674,6 +767,178 @@ def parse_wakeup_schedule(
     return events
 
 
+class _HTMLTableExtractor(html.parser.HTMLParser):
+    """Lightweight standard-library HTML <table> grid parser supporting rowspan & colspan."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[list[list[tuple[str, int]]]] = []
+        self._in_table = False
+        self._in_cell = False
+        self._cur_table: list[list[tuple[str, int]]] = []
+        self._cur_row: list[tuple[str, int]] = []
+        self._buf: list[str] = []
+        self._rowspan = 1
+        self._colspan = 1
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_d = {k.lower(): (v or '') for k, v in attrs}
+        if t == 'table':
+            self._in_table = True
+            self._cur_table = []
+        elif self._in_table and t == 'tr':
+            self._cur_row = []
+        elif self._in_table and t in ('td', 'th'):
+            self._in_cell = True
+            self._buf = []
+            self._rowspan = max(1, int(attr_d['rowspan'])) if attr_d.get('rowspan', '').isdigit() else 1
+            self._colspan = max(1, int(attr_d['colspan'])) if attr_d.get('colspan', '').isdigit() else 1
+        elif self._in_cell and t in ('br', 'p', 'div'):
+            self._buf.append('\n')
+
+    def handle_data(self, data: str) -> None:
+        if self._in_cell:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ('td', 'th') and self._in_cell:
+            self._in_cell = False
+            txt = '\n'.join(ln.strip() for ln in ''.join(self._buf).splitlines() if ln.strip())
+            for _ in range(self._colspan):
+                self._cur_row.append((txt, self._rowspan))
+        elif t == 'tr' and self._in_table and self._cur_row:
+            self._cur_table.append(self._cur_row)
+        elif t == 'table' and self._in_table:
+            self._in_table = False
+            if self._cur_table:
+                self.tables.append(self._cur_table)
+
+
+def parse_html_schedule(
+    content: str,
+    week_monday: date,
+    tz: ZoneInfo,
+    period_schedule: list[dict[str, Any]],
+    target_week: int | None = None,
+) -> list[dict[str, Any]]:
+    """Parse saved academic affairs (.html) course table pages (正方 / 强智 / 树维)."""
+    parser = _HTMLTableExtractor()
+    try:
+        parser.feed(content)
+    except Exception:
+        return []
+
+    events: list[dict[str, Any]] = []
+    for raw_rows in parser.tables:
+        # Expand rowspans into a 2D grid of (text, span_rows)
+        grid: list[list[tuple[str, int]]] = []
+        carry: dict[int, tuple[int, str]] = {}  # col -> (remaining_rows, "")
+        for r in raw_rows:
+            expanded: list[tuple[str, int]] = []
+            col = 0
+            cell_iter = iter(r)
+            while True:
+                if col in carry and carry[col][0] > 0:
+                    rem, _ = carry[col]
+                    expanded.append(('', 1))
+                    carry[col] = (rem - 1, '')
+                    if carry[col][0] <= 0:
+                        del carry[col]
+                    col += 1
+                    continue
+                try:
+                    txt, rspan = next(cell_iter)
+                except StopIteration:
+                    break
+                expanded.append((txt, rspan))
+                if rspan > 1:
+                    carry[col] = (rspan - 1, '')
+                col += 1
+            grid.append(expanded)
+
+        # Locate weekday header row
+        col_to_wd: dict[int, int] = {}
+        header_r = -1
+        for r_idx, row in enumerate(grid[:6]):
+            mapping: dict[int, int] = {}
+            for c_idx, (txt, _) in enumerate(row):
+                m = re.search(r'(?:星期|周)([一二三四五六日天])', txt)
+                if m:
+                    mapping[c_idx] = WEEKDAY_MAP[m.group(1)]
+            if len(mapping) >= 4:
+                col_to_wd = mapping
+                header_r = r_idx
+                break
+        if header_r < 0:
+            continue
+
+        cur_period = 0
+        for row in grid[header_r + 1:]:
+            if not row:
+                continue
+            # Detect period from left-most 1..2 label columns
+            row_start_p: int | None = None
+            row_end_p: int | None = None
+            first_wd_col = min(col_to_wd.keys())
+            axis_text = ' '.join(row[c][0] for c in range(min(len(row), first_wd_col)))
+            m_pair = re.search(r'0?(\d{1,2})\s*[-–—~]\s*0?(\d{1,2})', axis_text)
+            m_single = re.search(r'第?0?(\d{1,2})节?', axis_text)
+            if m_pair:
+                row_start_p, row_end_p = int(m_pair.group(1)), int(m_pair.group(2))
+                cur_period = row_end_p
+            elif m_single:
+                row_start_p = int(m_single.group(1))
+                row_end_p = row_start_p
+                cur_period = row_start_p
+            else:
+                cur_period += 1
+                row_start_p = cur_period
+                row_end_p = cur_period
+
+            for c_idx, wd in col_to_wd.items():
+                if c_idx >= len(row):
+                    continue
+                cell_txt, rspan = row[c_idx]
+                if not cell_txt or len(cell_txt.strip()) < 2:
+                    continue
+                # Split multiple courses stacked inside the same cell (e.g. odd/even week courses separated by blank lines or -----)
+                sub_blocks = [b.strip() for b in re.split(r'-{3,}|\n{2,}', cell_txt) if b.strip()]
+                for block in sub_blocks:
+                    if not week_matches(block, target_week):
+                        continue
+                    exp_p = re.search(r'(\d{1,2})\s*[-–—~]\s*(\d{1,2})\s*节', block)
+                    if exp_p:
+                        sp, ep = int(exp_p.group(1)), int(exp_p.group(2))
+                    else:
+                        sp = row_start_p
+                        ep = max(row_end_p or sp, sp + rspan - 1)
+                        if ep == sp and sp % 2 == 1:
+                            ep = sp + 1
+                    clock_pair = periods_to_clock(sp, ep, period_schedule)
+                    if not clock_pair:
+                        continue
+                    lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+                    title = _clean_course_title(lines)
+                    if not title:
+                        continue
+                    day_date = week_monday + timedelta(days=wd)
+                    s_dt = datetime.combine(day_date, clock_pair[0], tzinfo=tz)
+                    e_dt = datetime.combine(day_date, clock_pair[1], tzinfo=tz)
+                    events.append({
+                        'title': title,
+                        'start_at': s_dt.isoformat(),
+                        'end_at': e_dt.isoformat(),
+                        'evidence': f'教务HTML · {WEEKDAY_CN[wd]} 第{sp}-{ep}节 {title}'[:160],
+                    })
+        if events:
+            break
+
+    events.sort(key=lambda x: x['start_at'])
+    return events
+
+
 def parse_schedule_file(
     filename: str,
     content: str,
@@ -685,6 +950,10 @@ def parse_schedule_file(
     low = (filename or '').lower()
     if low.endswith('.ics') or 'BEGIN:VCALENDAR' in content:
         return parse_ics_schedule(content, week_monday, tz), 'ics-import-v1'
+    if low.endswith(('.html', '.htm')) or '<table' in content.lower():
+        evs = parse_html_schedule(content, week_monday, tz, period_schedule, target_week)
+        if evs:
+            return evs, 'html-import-v1'
     if low.endswith('.wakeup_schedule') or (content.lstrip().startswith('{') and len(content.strip().splitlines()) >= 5):
         evs = parse_wakeup_schedule(content, week_monday, tz, period_schedule, target_week)
         if evs:
