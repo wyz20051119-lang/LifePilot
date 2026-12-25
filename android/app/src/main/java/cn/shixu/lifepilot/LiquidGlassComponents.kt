@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -1271,6 +1273,7 @@ fun GlassUnifiedSidebar(
                 fillColor = glass.dockFill,
                 elevation = if (glass.isDark) 14.dp else 10.dp
             )
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 7.dp, vertical = 9.dp)
             .width(66.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1339,12 +1342,6 @@ fun GlassUnifiedSidebar(
                 }
             }
         }
-
-        HorizontalDivider(
-            color = glass.hairline,
-            thickness = 1.dp,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
 
         tools.forEach { tool ->
             Box(

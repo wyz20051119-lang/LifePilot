@@ -7,11 +7,11 @@
 const STORAGE_KEY = 'lifepilot.ai.history.v1';
 
 const DEFAULT_PROMPTS = [
-  { label: '✨ 此刻最该做什么？', prompt: '结合我现在的时间空档和截止时间，告诉我此刻最该做什么', tone: 'mint' },
+  { label: '此刻最该做什么？', prompt: '结合我现在的时间空档和截止时间，告诉我此刻最该做什么', tone: 'mint' },
   { label: '总结今日待办与重点', prompt: '帮我总结一下今天最紧要的待办和安排建议', tone: 'gold' },
-  { label: '一键规划今天时间线', prompt: '帮我基于现有待办和固定日程，生成一份今天的时空顺路排程方案', tone: 'sky' },
-  { label: '地图顺路导航', prompt: '帮我打开地图规划查看今天任务的最优顺路路线', tone: 'pink' },
-  { label: '汇报今日复盘数据', prompt: '查一下我今天和本周的复盘数据，给点鼓励或提醒', tone: 'lavender' }
+  { label: '一键规划今天时间线', prompt: '帮我把今天的待办和固定日程排个顺路顺序', tone: 'sky' },
+  { label: '地图顺路导航', prompt: '帮我打开地图，看看今天几个任务怎么走最顺路', tone: 'pink' },
+  { label: '开启 25 分钟专注', prompt: '帮我开启 25 分钟沉浸专注计时', tone: 'lavender' }
 ];
 
 function loadSavedHistory() {
@@ -50,11 +50,8 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     expanded: saved.length > 0,
     busy: false,
     draft: '',
-    listening: false,
     suggestions: []
   };
-
-  let recognition = null;
 
   function isLlmOnline() {
     return Boolean(state.health?.llm_configured);
@@ -64,12 +61,12 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     if (isLlmOnline()) {
       return `DeepSeek · ${state.health?.llm_model || 'deepseek-chat'}`;
     }
-    return '本地智能引擎（配置 API Key 可直连 DeepSeek）';
+    return '本地模式（配好 Key 可连 DeepSeek）';
   }
 
   function renderPanelMarkup() {
     const hasHistory = aiState.messages.length > 0;
-    const isOpen = aiState.expanded || aiState.busy;
+    const isOpen = aiState.expanded;
     const online = isLlmOnline();
 
     const messagesHtml = aiState.messages.map((msg, idx) => {
@@ -100,7 +97,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     }).join('');
 
     const thinkingHtml = aiState.busy
-      ? `<div class="sakuga-ai-row assistant"><div class="sakuga-ai-avatar thinking" aria-hidden="true">序</div><div class="sakuga-ai-bubble assistant thinking"><span class="sakuga-ai-dots"><i></i><i></i><i></i></span><span>小序正在通过 ${online ? 'DeepSeek' : '工作空间引擎'} 思考并执行操作…</span></div></div>`
+      ? `<div class="sakuga-ai-row assistant"><div class="sakuga-ai-avatar thinking" aria-hidden="true">序</div><div class="sakuga-ai-bubble assistant thinking"><span class="sakuga-ai-dots"><i></i><i></i><i></i></span><span>小序正在处理…</span></div></div>`
       : '';
 
     return `<section class="panel sakuga-ai-pilot ${isOpen ? 'is-expanded' : ''}" aria-labelledby="sakuga-ai-title">
@@ -112,7 +109,6 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
               <h2 id="sakuga-ai-title">小序 AI · 全站领航</h2>
               <span class="sakuga-ai-model-pill ${online ? 'online' : ''}"><i aria-hidden="true"></i>${escapeHtml(modelBadgeText())}</span>
             </div>
-            <p class="sakuga-ai-sub">一句话直接增改待办、写日历、排计划、拆步骤或拉起专注，所说即所办。</p>
           </div>
         </div>
         <div class="sakuga-ai-head-actions">
@@ -122,8 +118,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
       ${isOpen && (hasHistory || aiState.busy) ? `<div class="sakuga-ai-thread" data-ai-thread role="log" aria-live="polite">${messagesHtml}${thinkingHtml}</div>` : ''}
       <form class="sakuga-ai-composer" data-ai-form autocomplete="off">
         <div class="sakuga-ai-input-wrap">
-          <input type="text" class="field-input sakuga-ai-input" name="ai_prompt" value="${escapeHtml(aiState.draft)}" placeholder="告诉小序想做什么… 例如：帮我记一条明晚18点前交实验报告、规划今天安排、或开启25分钟专注" maxlength="1000" aria-label="向小序 AI 发送指令" ${aiState.busy ? 'disabled' : ''}>
-          <button type="button" class="sakuga-ai-mic ${aiState.listening ? 'is-listening' : ''}" data-ai-action="voice" aria-label="语音输入指令" title="语音输入指令" ${aiState.busy ? 'disabled' : ''}>${icon('mic', 16)}</button>
+          <input type="text" class="field-input sakuga-ai-input" name="ai_prompt" value="${escapeHtml(aiState.draft)}" placeholder="告诉小序想做什么......" maxlength="1000" aria-label="向小序 AI 发送指令" ${aiState.busy ? 'disabled' : ''}>
           <button type="submit" class="button sakuga-ai-send" ${aiState.busy ? 'disabled' : ''}>${aiState.busy ? '思考中…' : '发送'}</button>
         </div>
         <div class="sakuga-ai-prompts" aria-label="快捷指令">${DEFAULT_PROMPTS.map(item => `<button type="button" class="sakuga-ai-chip ${item.tone}" data-ai-prompt="${escapeHtml(item.prompt)}" ${aiState.busy ? 'disabled' : ''}>${escapeHtml(item.label)}</button>`).join('')}</div>
@@ -150,7 +145,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
         if (cmd.page !== state.page) show(cmd.page);
       } else if (cmd.type === 'open_tool') {
         if (cmd.tool === 'quick_add') openQuick?.();
-        else if (['insights', 'disruption', 'voice', 'timetable'].includes(cmd.tool)) {
+        else if (['disruption', 'timetable'].includes(cmd.tool)) {
           copilot?.openModal(cmd.tool);
         }
       }
@@ -203,7 +198,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     } catch (err) {
       aiState.messages.push({
         role: 'assistant',
-        content: `刚刚连接小序时遇到一点小状况：${err?.message || '请求失败'}。请稍后再试一次～`,
+        content: `没连上小序：${err?.message || '请求失败'}，稍后再试。`,
         actions: [],
         suggestions: ['重试上一句', '总结今日待办']
       });
@@ -211,58 +206,6 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
       aiState.busy = false;
       render();
       scrollThreadToBottom();
-    }
-  }
-
-  function toggleVoiceDictation() {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      copilot?.openModal('voice', { mode: 'inbox' });
-      return;
-    }
-    if (aiState.listening && recognition) {
-      recognition.stop();
-      aiState.listening = false;
-      render();
-      return;
-    }
-    try {
-      recognition = new SpeechRec();
-      recognition.lang = 'zh-CN';
-      recognition.interimResults = true;
-      recognition.continuous = false;
-      const baseDraft = (document.querySelector('.sakuga-ai-input')?.value || aiState.draft || '').trim();
-      aiState.listening = true;
-      render();
-      recognition.onresult = ev => {
-        let finalPart = '';
-        let interimPart = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          const piece = ev.results[i][0]?.transcript || '';
-          if (ev.results[i].isFinal) finalPart += piece;
-          else interimPart += piece;
-        }
-        const spoken = (finalPart + interimPart).trim();
-        if (spoken) {
-          const merged = baseDraft ? `${baseDraft} ${spoken}` : spoken;
-          aiState.draft = merged;
-          const inp = document.querySelector('.sakuga-ai-input');
-          if (inp) inp.value = merged;
-        }
-      };
-      recognition.onerror = () => {
-        aiState.listening = false;
-        render();
-      };
-      recognition.onend = () => {
-        aiState.listening = false;
-        render();
-        document.querySelector('.sakuga-ai-input')?.focus();
-      };
-      recognition.start();
-    } catch {
-      aiState.listening = false;
-      copilot?.openModal('voice', { mode: 'inbox' });
     }
   }
 
@@ -306,8 +249,6 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
       aiState.expanded = !aiState.expanded;
       render();
       if (aiState.expanded) scrollThreadToBottom();
-    } else if (act === 'voice') {
-      toggleVoiceDictation();
     }
   });
 

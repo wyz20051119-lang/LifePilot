@@ -1158,7 +1158,14 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     fun generatePlan(fields: JSONObject) = execute {
         Api.request("/plans/generate", "POST", fields)
         loadPlans()
-        notice = "方案已生成，请核对后确认"
+        val prop = plans.optJSONObject("proposal")
+        val itemCount = prop?.optJSONArray("items")?.length() ?: 0
+        val unschCount = prop?.optJSONArray("unscheduled")?.length() ?: 0
+        notice = if (itemCount == 0 && unschCount > 0) {
+            "有 $unschCount 项任务暂时排不进去，下面已展开原因（一般需要先补上预计耗时）。"
+        } else {
+            "方案排好了，核对一下再确认。"
+        }
     }
 
     fun planAction(id: String, action: String) = execute {
@@ -1170,9 +1177,9 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         Api.request("/plans/$id/$action", "POST", body)
         loadPlans()
         notice = when (action) {
-            "confirm" -> "计划已确认"
-            "reject" -> "方案已取消，保留原计划"
-            else -> "调整方案已生成，请查看前后变化"
+            "confirm" -> "计划已确认。"
+            "reject" -> "方案已取消，保留原计划。"
+            else -> "新方案排好了，对比一下变化吧。"
         }
     }
 
@@ -1653,7 +1660,6 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             }
                             "open_tool" -> when (cmd.optString("tool")) {
                                 "quick_add" -> openQuickAdd(todayDay)
-                                "insights" -> openWeeklyReview()
                                 "disruption" -> openDisruptionDialog()
                                 "voice" -> openVoiceStudio("inbox")
                                 "timetable" -> openScheduleImportDialog()
@@ -1666,7 +1672,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
             } catch (e: Exception) {
                 assistantMessages = assistantMessages + AssistantTurn(
                     role = "assistant",
-                    content = "连接小序时遇到一点小状况：${e.message ?: "请求失败"}，请稍后再试。",
+                    content = "没连上小序：${e.message ?: "请求失败"}，稍后再试。",
                     suggestions = listOf("总结今日待办与重点")
                 )
             } finally {

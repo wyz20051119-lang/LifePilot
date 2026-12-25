@@ -299,7 +299,7 @@ fun AuthScreen(vm: PilotViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassBadge("本地中文 OCR + AI", tone = "accent")
                             GlassBadge("原文证据锚定", tone = "neutral")
-                            GlassBadge("时空顺路排程", tone = "success")
+                            GlassBadge("顺路排程", tone = "success")
                         }
                         Spacer(Modifier.height(6.dp))
                         // #1-088 Seamless Youth Marquee
@@ -442,8 +442,8 @@ fun ProfileScreen(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("深色漫画夜幕模式", style = MaterialTheme.typography.bodyLarge, color = glass.carbonInk)
-                        Text("体验 #1-267 涂抹水花开关一键切换昼夜画纸", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                        Text("深色模式", style = MaterialTheme.typography.bodyLarge, color = glass.carbonInk)
+                        Text("一键切换浅色或深色主题", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                     }
                     SakugaSmearToggle(
                         checked = vm.preferences.darkTheme,

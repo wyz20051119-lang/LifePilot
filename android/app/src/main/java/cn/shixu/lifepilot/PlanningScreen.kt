@@ -66,11 +66,6 @@ fun PlanningScreen(vm: PilotViewModel) {
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("生活计划", style = MaterialTheme.typography.headlineMedium, color = glass.carbonInk)
-                    Text(
-                        "先留出固定时间，再结合夜间作息、场馆开放时段与同地点顺路连办，生成由你确认的生活方案。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.mutedInk
-                    )
                 }
                 GlassSecondaryButton(onClick = { vm.requestNavigate("plans") }, enabled = !vm.busy) {
                     Text("刷新计划")
@@ -82,7 +77,6 @@ fun PlanningScreen(vm: PilotViewModel) {
     val planWindowCard: @Composable () -> Unit = {
         GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(24.dp)) {
             Text("安排时间范围", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-            Text("最多 7 天。生成仅创建待确认方案，确认后才替换当前计划。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
 
             DateTimePickerField(
                 label = "安排开始",
@@ -108,7 +102,7 @@ fun PlanningScreen(vm: PilotViewModel) {
                 Text("结束时间须晚于开始时间，且跨度不超过 7 天。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
 
-            Text("缓冲时间（快拖体验 #1-268 拖影滑块，0–120 分钟）", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
+            Text("任务间缓冲（0–120 分钟）", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
             SakugaDragTrailSlider(
                 value = (vm.planBuffer.toIntOrNull() ?: 10).coerceIn(0, 120).toFloat(),
                 onValueChange = { snapped ->
@@ -276,16 +270,16 @@ fun PlanningScreen(vm: PilotViewModel) {
                     }
                 }
             } else {
-                Text("还没有固定日程。课程、会议等固定时间可在上方添加。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                Text("还没加固定日程。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
             }
         }
     }
 
     val boundaryCard: @Composable () -> Unit = {
         GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(20.dp)) {
-            Text("时空排程原则", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
+            Text("排程说明", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
             Text(
-                "• 同地点顺路连办：相邻任务在同一地点时自动省去往返缓冲。\n• 场馆开放与作息约束：尊重图书馆/驿站开放时段及夜间休息。\n• 决定权始终在你：所有排程方案需由你核对差异并确认后才生效。",
+                "• 同地点顺路连办：相邻任务在同一地点时自动省去往返缓冲。\n• 自动避开夜间休息与场馆闭馆时段。",
                 style = MaterialTheme.typography.bodySmall,
                 color = glass.mutedInk
             )
@@ -339,7 +333,7 @@ fun PlanningScreen(vm: PilotViewModel) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除固定日程？") },
-            text = { Text("这段时间将重新可用。已确认计划保留，需局部调整后重新确认。") },
+            text = { Text("这段时间会空出来，已有计划不会自动改动，需要的话可以再去重排。") },
             confirmButton = {
                 TextButton(onClick = { deleting = null; vm.deleteEvent(id) }) { Text("确认删除") }
             },
@@ -365,7 +359,7 @@ private fun PlanCard(plan: JSONObject, proposal: Boolean, vm: PilotViewModel) {
     val effectiveChanges = (activeAlt?.optJSONArray("changes") ?: plan.getJSONArray("changes")).objects()
     val effectiveMetrics = activeAlt?.optJSONObject("metrics") ?: plan.optJSONObject("metrics")
 
-    var expandUnscheduled by rememberSaveable { mutableStateOf(false) }
+    var expandUnscheduled by rememberSaveable(planId, effectiveItems.size) { mutableStateOf(effectiveItems.isEmpty() && effectiveUnscheduled.isNotEmpty()) }
 
     GlassCard(
         strong = proposal,
@@ -397,8 +391,8 @@ private fun PlanCard(plan: JSONObject, proposal: Boolean, vm: PilotViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("选择调整取舍", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
-                    Text("对比两种排程策略的覆盖率与移动代价，仅确认当前选中方案。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    Text("选一种排法", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
+                    Text("对比两种排法，点确认后才生效。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                     // #2-130 Decision Tree Path lighting up the chosen planning branch in gold & sakura!
                     SakugaDecisionTreeBanner(selectedStrategyKey = selectedOption)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -423,7 +417,7 @@ private fun PlanCard(plan: JSONObject, proposal: Boolean, vm: PilotViewModel) {
                 }
             }
         } else if (proposal && !plan.isNull("base_plan_id")) {
-            Text("保留原安排与重新安排得到相同的任务时段。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+            Text("两种排法的结果是一样的。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
         }
 
         if (effectiveMetrics != null) {

@@ -585,6 +585,36 @@ def breakdown_task(task_id: UUID, save: bool = True):
     return {'task_id': str(task_id), 'engine': engine, 'subtasks': subtasks}
 
 
+class SubtaskToggleInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    done: bool
+
+
+@router.patch('/tasks/{task_id}/subtasks/{subtask_id}')
+def toggle_subtask(task_id: UUID, subtask_id: str, body: SubtaskToggleInput):
+    with connect() as conn:
+        row = conn.execute('SELECT id, data FROM tasks WHERE id = %s', (task_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, '任务不存在')
+        subtasks = list(row['data'].get('subtasks') or [])
+        found = False
+        for st in subtasks:
+            if str(st.get('id')) == subtask_id:
+                st['done'] = body.done
+                found = True
+                break
+        if not found:
+            raise HTTPException(404, '微步骤不存在')
+        updated = conn.execute(
+            'UPDATE tasks SET data = data || %s WHERE id = %s RETURNING id, data',
+            (Jsonb({'subtasks': subtasks}), task_id),
+        ).fetchone()
+    return {
+        'id': str(updated['id']),
+        **{'notes': '', 'tags': [], 'completed_at': None, 'subtasks': [], 'actual_minutes': None, **updated['data']},
+    }
+
+
 @router.put('/tasks/{task_id}/subtasks')
 def save_subtasks(task_id: UUID, body: SubtasksUpdate):
     payload = [item.model_dump() for item in body.subtasks]
@@ -1293,8 +1323,8 @@ class WeatherCheckRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     city: str = Field(default='青岛市', max_length=60)
     weather: str = Field(min_length=1, max_length=40)
-    temperature: str | None = Field(default=None, max_length=20)
-    windpower: str | None = Field(default=None, max_length=20)
+    temperature: str | int | float | None = Field(default=None)
+    windpower: str | int | float | None = Field(default=None)
     tz_name: str = 'Asia/Shanghai'
 
 
@@ -1314,8 +1344,8 @@ def check_weather_impact(body: WeatherCheckRequest):
     w = body.weather.strip()
     is_adverse = bool(ADVERSE_WEATHER_RE.search(w))
     wind_num = 0
-    if body.windpower:
-        m = re.search(r'(\d+)', body.windpower)
+    if body.windpower is not None:
+        m = re.search(r'(\d+)', str(body.windpower))
         if m:
             wind_num = int(m.group(1))
     if wind_num >= 6:

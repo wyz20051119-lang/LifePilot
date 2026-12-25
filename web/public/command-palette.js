@@ -1,10 +1,35 @@
 /*
- * LifePilot Global Smart Command Palette (Ctrl+K / ⌘K) + Smart Next-Action Advisor
- * Provides instant fuzzy search across pages, AI tools, live tasks, natural-language AI execution,
- * and context-aware "What should I do right now?" recommendations.
+ * LifePilot Global Command Palette (Ctrl+K / ⌘K) + Next-Action Advisor
+ * Clean hairline SVG icons, clickable exit button, and concise copy.
  */
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICON_PATHS = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  map: '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5Z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 12h8"/>',
+  focus: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  bolt: '<path d="M13 2 5 13h6l-1 9 9-12h-6l0-8Z"/>',
+  chart: '<path d="M4 19h16M7 15v-4M12 15V7M17 15v-6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/>',
+  home: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5Z"/><path d="M9.5 20.5V14h5v6.5"/>',
+  inbox: '<path d="M4 13V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6l-2 6H6l-2-6Z"/><path d="M4 13h4.5l1.5 2h4l1.5-2H20"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12 2.4 2.4L15.8 9.5"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/>',
+  plans: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 2"/>',
+  theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17V3.5Z" fill="currentColor" stroke="none"/>',
+  ai: '<path d="M12 3.5 14 9l5.5 2-5.5 2-2 5.5-2-5.5L4.5 11 10 9l2-5.5Z"/>',
+  flag: '<path d="M6 4v16M6 5h10l-2 4 2 4H6"/>',
+  dot: '<circle cx="12" cy="12" r="4"/>'
+};
+
+function cmdIcon(name, size = 16) {
+  const path = ICON_PATHS[name] || ICON_PATHS.dot;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
 
 export function createCommandPalette({
   api, state, show, openTask, openQuick, copilot, assistant, mapPlanner,
@@ -21,14 +46,14 @@ export function createCommandPalette({
   backdrop.hidden = true;
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
-  backdrop.setAttribute('aria-label', '拾序智能速达指令面板');
+  backdrop.setAttribute('aria-label', '快捷指令面板');
   document.body.appendChild(backdrop);
 
   const fab = document.createElement('button');
   fab.type = 'button';
   fab.className = 'cmdk-fab';
-  fab.setAttribute('aria-label', '打开智能速达指令面板 (Ctrl+K)');
-  fab.innerHTML = `<span class="cmdk-fab-spark">✦</span><span>智能速达</span><kbd>Ctrl+K</kbd>`;
+  fab.setAttribute('aria-label', '打开快捷指令面板 (Ctrl+K)');
+  fab.innerHTML = `<span class="cmdk-fab-ico" aria-hidden="true">${cmdIcon('search', 14)}</span><span>快捷指令</span><kbd>Ctrl+K</kbd>`;
   fab.hidden = true;
   document.body.appendChild(fab);
 
@@ -39,13 +64,13 @@ export function createCommandPalette({
   function baseCommands() {
     return [
       {
-        id: 'tool-quick-add', group: '智能工具', icon: '➕', title: '快速新建任务',
-        sub: '支持自然语言与高德周边地点联想', keywords: '新建 添加 任务 quick add task',
+        id: 'tool-quick-add', group: '常用工具', icon: 'plus', tone: 'yellow', title: '新建任务',
+        sub: '快速添加待办', keywords: '新建 添加 任务 quick add task',
         run: () => openQuick?.()
       },
       {
-        id: 'nav-map', group: '智能工具', icon: '🗺️', title: '地图规划 · 实时定位与多任务最优路线',
-        sub: '查看当前位置蓝点，一键算最高效率顺路顺序', keywords: '地图 路线 顺路 定位 导航 map route',
+        id: 'nav-map', group: '常用工具', icon: 'map', tone: 'sky', title: '地图规划',
+        sub: '定位与顺路路线', keywords: '地图 路线 顺路 定位 导航 map route',
         run: async () => {
           const day = state.mapDay || state.todayDay;
           if (mapPlanner) await mapPlanner.loadDay(day);
@@ -53,65 +78,55 @@ export function createCommandPalette({
         }
       },
       {
-        id: 'tool-timetable', group: '智能工具', icon: '📸', title: '智能课表导入（2D OCR / .ics / WakeUp）',
-        sub: '拍课表截图或 100% 精准导入课表文件', keywords: '课表 ocr ics csv wakeup 拍课表 导入',
+        id: 'tool-timetable', group: '常用工具', icon: 'scan', tone: 'mint', title: '导入课表',
+        sub: '识图或导入课表文件', keywords: '课表 ocr ics csv html wakeup 拍课表 导入',
         run: () => copilot?.openModal('timetable')
       },
       {
-        id: 'tool-focus', group: '智能工具', icon: '🎯', title: '开启 25 分钟沉浸专注（灵动岛）',
-        sub: '立即进入心流模式，结束后自动校准耗时', keywords: '专注 番茄 计时 focus timer',
+        id: 'tool-focus', group: '常用工具', icon: 'focus', tone: 'pink', title: '番茄专注',
+        sub: '25 分钟专注计时', keywords: '专注 番茄 计时 focus timer',
         run: () => {
           const first = (state.tasks || []).find(t => t.status !== 'done');
           copilot?.startFocus({
             taskId: first?.id || null,
-            title: first?.title || '沉浸专注时段',
+            title: first?.title || '专注时段',
             plannedMinutes: 25
           });
         }
       },
       {
-        id: 'tool-disruption', group: '智能工具', icon: '⚡', title: '突发变动一键重排',
-        sub: '临时有事/会议改期，秒出双策略重排方案', keywords: '突发 改期 变动 重排 disruption',
+        id: 'tool-disruption', group: '常用工具', icon: 'bolt', tone: 'peach', title: '突发重排',
+        sub: '临时有事快速调整', keywords: '突发 改期 变动 重排 disruption',
         run: () => copilot?.openModal('disruption')
       },
       {
-        id: 'tool-insights', group: '智能工具', icon: '📊', title: '每日效能复盘与耗时自校准',
-        sub: '查看近 7 天完成、顺路省时与专注偏差', keywords: '复盘 统计 洞察 效能 insights review',
-        run: () => copilot?.openModal('insights')
-      },
-      {
-        id: 'tool-voice', group: '智能工具', icon: '🎙️', title: '3D 声波球语音速记',
-        sub: '随口说出待办或突发变动', keywords: '语音 说话 听写 voice mic',
-        run: () => copilot?.openModal('voice', { mode: 'inbox' })
-      },
-      {
-        id: 'nav-today', group: '页面跳转', icon: '☀️', title: '今日总览',
-        sub: '返回小序 AI 领航与今日日程总览', keywords: '今日 总览 首页 today home',
+        id: 'nav-today', group: '页面', icon: 'home', tone: 'yellow', title: '今日总览',
+        sub: '今日日程与待办', keywords: '今日 总览 首页 today home',
         run: () => show('today')
       },
       {
-        id: 'nav-inbox', group: '页面跳转', icon: '📥', title: '收集箱（AI 拆解文本/截图）',
-        sub: '粘贴通知、聊天记录或截图批量提取待办', keywords: '收集箱 inbox 拆解 提取',
+        id: 'nav-inbox', group: '页面', icon: 'inbox', tone: 'sky', title: '信息收集箱',
+        sub: '粘贴文本或截图提取', keywords: '收集箱 inbox 拆解 提取',
         run: () => show('inbox')
       },
       {
-        id: 'nav-tasks', group: '页面跳转', icon: '✅', title: '任务清单 / 看板',
-        sub: '管理全部待办、优先级与子步骤', keywords: '任务 清单 看板 tasks board',
+        id: 'nav-tasks', group: '页面', icon: 'tasks', tone: 'mint', title: '我的任务',
+        sub: '清单与看板视图', keywords: '任务 清单 看板 tasks board',
         run: () => show('tasks')
       },
       {
-        id: 'nav-calendar', group: '页面跳转', icon: '📅', title: '周日历',
-        sub: '查看每周固定课程与会议安排', keywords: '日历 课表 calendar week',
+        id: 'nav-calendar', group: '页面', icon: 'calendar', tone: 'peach', title: '周日历',
+        sub: '查看每周固定日程', keywords: '日历 课表 calendar week',
         run: () => show('calendar')
       },
       {
-        id: 'nav-plans', group: '页面跳转', icon: '🧭', title: '生活计划（双策略排程）',
-        sub: '生成并对比时空顺路排程方案', keywords: '计划 排程 plans schedule',
+        id: 'nav-plans', group: '页面', icon: 'plans', tone: 'lavender', title: '生活计划',
+        sub: '查看或确认日程安排', keywords: '计划 排程 plans schedule',
         run: () => show('plans')
       },
       {
-        id: 'tool-theme', group: '个性化', icon: '🌗', title: '切换深色 / 浅色主题',
-        sub: '一键切换日间纸感 / 夜间护眼主题', keywords: '主题 深色 浅色 dark light theme',
+        id: 'tool-theme', group: '外观', icon: 'theme', tone: 'lavender', title: '切换主题',
+        sub: '浅色 / 深色模式', keywords: '主题 深色 浅色 dark light theme',
         run: () => toggleTheme?.()
       }
     ];
@@ -123,23 +138,23 @@ export function createCommandPalette({
 
     if (q) {
       items.push({
-        id: 'nl-ai', group: '自然语言直达', icon: '✨',
-        title: `让小序 AI 执行：「${query.trim()}」`,
-        sub: '自动理解意图并调用工具完成（建任务/排日程/查复盘/开启专注）',
+        id: 'nl-ai', group: '快捷执行', icon: 'ai', tone: 'pink',
+        title: `交给小序处理：「${query.trim()}」`,
+        sub: '让小序直接帮你办',
         run: () => {
           show('today');
           assistant?.sendMessage(query.trim());
         }
       });
       items.push({
-        id: 'nl-task', group: '自然语言直达', icon: '➕',
-        title: `极速新建任务：「${query.trim()}」`,
-        sub: '直接写入待办清单',
+        id: 'nl-task', group: '快捷执行', icon: 'plus', tone: 'yellow',
+        title: `新建任务：「${query.trim()}」`,
+        sub: '直接加入待办',
         run: async () => {
           try {
             await api('/tasks', 'POST', { title: query.trim(), timezone });
             await load?.();
-            setNotice?.(`已极速创建任务「${query.trim()}」！`);
+            setNotice?.(`已创建任务「${query.trim()}」。`);
             render?.();
           } catch (err) {
             setNotice?.(err.message || '创建任务失败');
@@ -162,10 +177,12 @@ export function createCommandPalette({
     for (const t of pendingTasks) {
       items.push({
         id: `task-${t.id}`,
-        group: '待办任务',
-        icon: t.priority === 'high' ? '🔥' : '📌',
+        group: '待办',
+        icon: t.priority === 'high' ? 'flag' : 'dot',
+        tone: t.priority === 'high' ? 'pink' : 'sky',
+        urgent: t.priority === 'high',
         title: t.title,
-        sub: [t.location ? `地点：${t.location}` : '', t.duration_minutes ? `${t.duration_minutes} 分钟` : '', t.deadline ? `截止 ${t.deadline.slice(5, 16).replace('T', ' ')}` : ''].filter(Boolean).join(' · ') || '点击查看任务详情',
+        sub: [t.location || '', t.duration_minutes ? `${t.duration_minutes} 分钟` : '', t.deadline ? t.deadline.slice(5, 16).replace('T', ' ') : ''].filter(Boolean).join(' · ') || '查看详情',
         task: t,
         run: () => openTask?.(t.id)
       });
@@ -182,8 +199,8 @@ export function createCommandPalette({
     const primary = nextAction?.primary;
     const advisorHtml = !query.trim() ? `<div class="cmdk-advisor">
       <div class="cmdk-advisor-head">
-        <span class="cmdk-advisor-pill">✦ 此刻智能决策</span>
-        <small>${esc(nextActionLoading ? '正在分析你的空档与截止时间…' : (nextAction?.free_window_label || '随时为你推荐当下最高性价比行动'))}</small>
+        <span class="cmdk-advisor-pill">此刻建议</span>
+        <small>${esc(nextActionLoading ? '正在看今天的空档…' : (nextAction?.free_window_label || '结合截止时间和空档推荐'))}</small>
       </div>
       ${primary ? `<div class="cmdk-advisor-card">
         <div class="cmdk-advisor-copy">
@@ -191,10 +208,10 @@ export function createCommandPalette({
           <span>${esc(primary.reason)}</span>
         </div>
         <div class="cmdk-advisor-acts">
-          <button type="button" class="button cmdk-mini-btn" data-cmdk-act="focus-primary">🚀 专注 ${primary.recommended_focus_minutes}m</button>
-          ${primary.location ? '<button type="button" class="button secondary cmdk-mini-btn" data-cmdk-act="map-primary">📍 定位</button>' : ''}
+          <button type="button" class="button cmdk-mini-btn" data-cmdk-act="focus-primary">专注 ${primary.recommended_focus_minutes}m</button>
+          ${primary.location ? '<button type="button" class="button secondary cmdk-mini-btn" data-cmdk-act="map-primary">定位</button>' : ''}
         </div>
-      </div>` : (!nextActionLoading ? '<p class="cmdk-advisor-empty">当前没有积压待办，享受这段轻松空档吧～</p>' : '')}
+      </div>` : (!nextActionLoading ? '<p class="cmdk-advisor-empty">暂无待办。</p>' : '')}
     </div>` : '';
 
     let lastGroup = '';
@@ -204,34 +221,30 @@ export function createCommandPalette({
         : '';
       lastGroup = item.group;
       const taskQuick = item.task ? `<span class="cmdk-row-quick">
-        <button type="button" class="cmdk-tiny-pill" data-cmdk-focus="${esc(item.task.id)}" title="立刻专注此任务">专注</button>
-        ${item.task.location ? `<button type="button" class="cmdk-tiny-pill" data-cmdk-locate="${esc(item.task.id)}" title="在地图定位">定位</button>` : ''}
+        <button type="button" class="cmdk-tiny-pill" data-cmdk-focus="${esc(item.task.id)}" title="开始专注">专注</button>
+        ${item.task.location ? `<button type="button" class="cmdk-tiny-pill" data-cmdk-locate="${esc(item.task.id)}" title="地图定位">定位</button>` : ''}
       </span>` : '';
       return `${groupHead}<div class="cmdk-item ${idx === activeIndex ? 'is-active' : ''}" data-cmdk-idx="${idx}" role="option" aria-selected="${idx === activeIndex}">
-        <span class="cmdk-item-icon" aria-hidden="true">${item.icon}</span>
+        <span class="cmdk-item-icon ${item.tone || 'lavender'} ${item.urgent ? 'is-urgent' : ''}" aria-hidden="true">${cmdIcon(item.icon, 16)}</span>
         <span class="cmdk-item-body">
           <strong>${esc(item.title)}</strong>
           <small>${esc(item.sub)}</small>
         </span>
         ${taskQuick}
       </div>`;
-    }).join('') : '<div class="cmdk-empty">没有匹配项，直接回车即可交给小序 AI 处理</div>';
+    }).join('') : '<div class="cmdk-empty">无匹配项，回车交给小序处理</div>';
 
     const prevFocus = document.activeElement?.classList?.contains('cmdk-input');
     const selStart = prevFocus ? document.activeElement.selectionStart : null;
 
     backdrop.innerHTML = `<div class="cmdk-panel">
       <div class="cmdk-search-row">
-        <span class="cmdk-search-ico" aria-hidden="true">⌘</span>
-        <input type="text" class="cmdk-input" value="${esc(query)}" placeholder="搜任务、跳转页面、或直接输入一句指令让小序 AI 办…" autocomplete="off" aria-label="全局指令搜索">
-        <kbd class="cmdk-esc">ESC</kbd>
+        <span class="cmdk-search-ico" aria-hidden="true">${cmdIcon('search', 17)}</span>
+        <input type="text" class="cmdk-input" value="${esc(query)}" placeholder="搜索任务、页面或输入指令…" autocomplete="off" aria-label="全局指令搜索">
+        <button type="button" class="cmdk-close-btn" data-cmdk-close aria-label="关闭快捷指令面板" title="关闭 (Esc)">${cmdIcon('close', 16)}</button>
       </div>
       ${advisorHtml}
       <div class="cmdk-list" role="listbox">${listHtml}</div>
-      <div class="cmdk-foot">
-        <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
-        <span>拾序 LifePilot 智能速达</span>
-      </div>
     </div>`;
 
     const input = backdrop.querySelector('.cmdk-input');
@@ -284,7 +297,7 @@ export function createCommandPalette({
   fab.addEventListener('click', () => openPalette());
 
   backdrop.addEventListener('click', async event => {
-    if (event.target === backdrop) {
+    if (event.target === backdrop || event.target.closest('[data-cmdk-close]')) {
       closePalette();
       return;
     }

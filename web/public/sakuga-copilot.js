@@ -13,7 +13,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   const dialog = document.getElementById('copilot-dialog');
   const island = document.getElementById('sakuga-dynamic-island');
 
-  let activeModal = null; // 'voice' | 'disruption' | 'focus' | 'timetable' | 'insights'
+  let activeModal = null; // 'disruption' | 'focus' | 'timetable'
   let focus = null; // { taskId, title, plannedMinutes, totalSeconds, remainingSeconds, elapsedSeconds, paused, islandExpanded }
   let focusTicker = 0;
 
@@ -25,6 +25,9 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
 
   let disruptionText = '';
   let disruptionPreview = null;
+  let disruptionError = '';
+  let disruptionBusy = false;
+  const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
 
   const DEFAULT_BELL_PRESETS = {
     standard_800: {
@@ -36,28 +39,6 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         { period: 7, start: '16:00', end: '16:45' }, { period: 8, start: '16:55', end: '17:40' },
         { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:55', end: '20:40' },
         { period: 11, start: '20:50', end: '21:35' }, { period: 12, start: '21:45', end: '22:30' }
-      ]
-    },
-    upc_820: {
-      name: '中国石油大学（华东）/ 08:20 作息',
-      periods: [
-        { period: 1, start: '08:20', end: '09:05' }, { period: 2, start: '09:10', end: '09:55' },
-        { period: 3, start: '10:15', end: '11:00' }, { period: 4, start: '11:05', end: '11:50' },
-        { period: 5, start: '14:00', end: '14:45' }, { period: 6, start: '14:50', end: '15:35' },
-        { period: 7, start: '15:55', end: '16:40' }, { period: 8, start: '16:45', end: '17:30' },
-        { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:50', end: '20:35' },
-        { period: 11, start: '20:45', end: '21:30' }, { period: 12, start: '21:35', end: '22:20' }
-      ]
-    },
-    morning_830: {
-      name: '08:30 上课作息',
-      periods: [
-        { period: 1, start: '08:30', end: '09:15' }, { period: 2, start: '09:20', end: '10:05' },
-        { period: 3, start: '10:25', end: '11:10' }, { period: 4, start: '11:15', end: '12:00' },
-        { period: 5, start: '14:00', end: '14:45' }, { period: 6, start: '14:50', end: '15:35' },
-        { period: 7, start: '15:55', end: '16:40' }, { period: 8, start: '16:45', end: '17:30' },
-        { period: 9, start: '19:00', end: '19:45' }, { period: 10, start: '19:50', end: '20:35' },
-        { period: 11, start: '20:45', end: '21:30' }, { period: 12, start: '21:35', end: '22:20' }
       ]
     }
   };
@@ -87,16 +68,11 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   let timetableText = '';
   let timetableImg = null; // { base64, mime, name }
   let timetableFile = null; // { name, content }
-  let timetableBellPreset = localStorage.getItem('lifepilot.bellPreset') || 'upc_820';
+  let timetableBellPreset = 'standard_800';
   let timetableCustomPeriods = loadStoredJson('lifepilot.customPeriods', null);
   let timetableShowBellEditor = false;
   let timetableTargetWeek = localStorage.getItem('lifepilot.targetWeek') || '';
   let timetableEnhanceImage = true;
-  let timetableShowFreeApi = false;
-  let freeProviderId = localStorage.getItem('lifepilot.freeProviderId') || 'zhipu_free';
-  let freeApiKey = '';
-  let freeSecretKey = '';
-  let freeApiStatus = '';
   let timetableBusy = false;
   let timetablePreview = null;
   let timetableSelected = new Set();
@@ -108,8 +84,15 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     return (DEFAULT_BELL_PRESETS[timetableBellPreset] || DEFAULT_BELL_PRESETS.standard_800).periods;
   }
 
-  let insightsData = null;
-  let weeklyGoalMins = 120;
+  let focusStatsData = null;
+  let weeklyGoalMins = Number(localStorage.getItem('lifepilot.weeklyGoalMins')) || 120;
+
+  async function refreshFocusStats() {
+    try {
+      focusStatsData = await api('/insights/daily');
+      if (dialog?.open && activeModal === 'focus') renderModal();
+    } catch {}
+  }
 
   function formatMMSS(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -157,7 +140,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         const clock = dialog.querySelector('[data-focus-clock]');
         const meta = dialog.querySelector('[data-focus-meta]');
         const pctEl = dialog.querySelector('[data-focus-pct]');
-        const bar = dialog.querySelector('.sakuga-storm-track span');
+        const bar = dialog.querySelector('[data-focus-bar]');
         const ratio = Math.min(1, 1 - focus.remainingSeconds / Math.max(1, focus.totalSeconds));
         if (clock) clock.textContent = formatMMSS(focus.remainingSeconds);
         if (meta) meta.textContent = `预计 ${focus.plannedMinutes} 分钟 · 已专注 ${Math.floor(focus.elapsedSeconds / 60)} 分`;
@@ -206,8 +189,9 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         actual_minutes: actualMins,
         mark_task_done: Boolean(f.taskId)
       });
+      refreshFocusStats();
       await load();
-      setNotice(f.taskId ? `已完成「${f.title}」并记录 ${actualMins} 分钟专注！` : `已记录 ${actualMins} 分钟沉浸专注！`);
+      setNotice(f.taskId ? `「${f.title}」完成了，记下 ${actualMins} 分钟专注。` : `记下 ${actualMins} 分钟专注。`);
       render();
     } catch (err) {
       setNotice(err.message || '专注记录保存失败');
@@ -317,34 +301,43 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         </div>
       </div>`;
     } else if (activeModal === 'disruption') {
-      const actions = disruptionPreview?.actions || [];
+      dialog.setAttribute('aria-label', '临时变动重排');
+      const previewItems = [
+        ...(disruptionPreview?.proposed_events || []).map(ev => ({ kind: '新增日程', text: `${ev.title}（${(ev.start_at || '').slice(11, 16)}–${(ev.end_at || '').slice(11, 16)}）` })),
+        ...(disruptionPreview?.affected_tasks || []).map(t => ({ kind: t.action === 'postpone' ? '顺延任务' : '调整任务', text: `${t.title || t.task_id}${t.reason ? ` · ${t.reason}` : ''}` })),
+        ...(disruptionPreview?.window_adjustment ? [{ kind: '时段调整', text: disruptionPreview.window_adjustment.reason || '调整今日可排时段' }] : [])
+      ];
       dialog.innerHTML = `<div class="sakuga-modal-body">
         <header class="editor-heading">
-          <div><h2>突发变动 · 一句话智能重排</h2></div>
+          <div><h2>临时变动重排</h2></div>
           <button type="button" class="icon-button" data-copilot="close" aria-label="关闭突发重排">✕</button>
         </header>
-        <p class="editor-help">临时加会、状态不佳或计划被打乱？用自然语言告诉拾序，先预览变动再一键生成双策略重排方案。</p>
         <div class="field">
-          <label for="web-disruption-input">描述你的突发变动</label>
-          <textarea id="web-disruption-input" class="field-input" rows="3" placeholder="例如：今天下午三点临时多了个组会开一小时，顺便把取快递挪到明天">${esc(disruptionText)}</textarea>
+          <label for="web-disruption-input">说说哪里有变动</label>
+          <textarea id="web-disruption-input" class="field-input" rows="3" placeholder="例如：今天下午三点临时多了个组会开一小时">${esc(disruptionText)}</textarea>
         </div>
         <div class="sakuga-sample-strip">
           <button type="button" class="sakuga-sample-chip" data-copilot="disruption-sample" data-text="今天下午三点临时多了个组会开一小时">临时加组会 1 小时</button>
           <button type="button" class="sakuga-sample-chip" data-copilot="disruption-sample" data-text="把取快递挪到明天，今晚九点后不排任务">顺延并避开晚间</button>
         </div>
+        ${disruptionError ? `<p class="plan-warning">${esc(disruptionError)}</p>` : ''}
         ${disruptionPreview ? `<div class="sakuga-preview-box">
-          <strong>AI 变动预览（${esc(disruptionPreview.summary || `识别到 ${actions.length} 项动作`)}）</strong>
-          ${actions.length ? `<ul>${actions.map(a => `<li><span class="tag">${esc(a.kind || '调整')}</span> ${esc(a.title || a.reason || JSON.stringify(a))}</li>`).join('')}</ul>` : '<p class="muted">未识别到明确变动动作，可补充具体时间或事项名称。</p>'}
+          <strong>变动预览（${esc(disruptionPreview.summary || `识别到 ${previewItems.length} 项调整`)}）</strong>
+          ${previewItems.length ? `<ul>${previewItems.map(a => `<li><span class="tag">${esc(a.kind)}</span> ${esc(a.text)}</li>`).join('')}</ul>` : '<p class="muted">没看明白要改哪一项，补一下时间或任务名再试。</p>'}
         </div>` : ''}
         <div class="editor-footer">
-          <button type="button" class="button secondary" data-copilot="disruption-preview">预览变动清单</button>
-          <button type="button" class="button" data-copilot="disruption-apply" ${disruptionPreview ? '' : 'disabled'}>应用并生成双策略方案 →</button>
+          <button type="button" class="button secondary" data-copilot="disruption-preview" ${disruptionBusy ? 'disabled' : ''}>${disruptionBusy ? '正在解析…' : '预览变动'}</button>
+          <button type="button" class="button" data-copilot="disruption-apply" ${disruptionPreview && previewItems.length && !disruptionBusy ? '' : 'disabled'}>生成调整方案 →</button>
         </div>
       </div>`;
     } else if (activeModal === 'focus' && focus) {
+      dialog.setAttribute('aria-label', '沉浸专注计时');
       const ratio = Math.min(1, 1 - focus.remainingSeconds / Math.max(1, focus.totalSeconds));
       const task = focus.taskId ? state.tasks.find(t => t.id === focus.taskId) : null;
       const subtasks = task?.subtasks || [];
+      const rev = focusStatsData?.weekly_review;
+      const focusMins = rev?.total_focus_minutes ?? rev?.focus_minutes_7d ?? 0;
+      const goalRatio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
       dialog.innerHTML = `<div class="sakuga-modal-body">
         <header class="editor-heading">
           <div class="sakuga-modal-title-row"><canvas class="sakuga-orb-canvas sm" data-sakuga-orb="working"></canvas><h2>沉浸专注计时</h2></div>
@@ -356,10 +349,21 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
           <small class="muted" data-focus-meta>预计 ${focus.plannedMinutes} 分钟 · 已专注 ${Math.floor(focus.elapsedSeconds / 60)} 分</small>
         </div>
         <div class="sakuga-storm-wrap">
-          <div class="sakuga-storm-head"><span>专注风暴推进（#1-270）</span><strong data-focus-pct>${Math.round(ratio * 100)}%</strong></div>
-          <div class="sakuga-storm-track"><span style="transform:scaleX(${ratio})"></span></div>
+          <div class="sakuga-storm-head"><span>本次专注进度</span><strong data-focus-pct>${Math.round(ratio * 100)}%</strong></div>
+          <div class="sakuga-storm-track"><span data-focus-bar></span></div>
         </div>
-        ${subtasks.length ? `<div class="sakuga-preview-box"><strong>微步骤清单</strong><div class="sakuga-subtask-list">${subtasks.map(st => `<label class="sakuga-subtask-row"><input type="checkbox" data-copilot="subtask-toggle" data-task-id="${esc(task.id)}" data-subtask-id="${esc(st.id)}" ${st.done ? 'checked' : ''}><span class="${st.done ? 'done' : ''}">${esc(st.title)}</span><small>${st.minutes || 15}m</small></label>`).join('')}</div></div>` : ''}
+        <div class="sakuga-focus-cumulative">
+          <div class="sakuga-focus-cum-head">
+            <span class="sakuga-focus-cum-title">累计专注</span>
+            <strong class="sakuga-focus-cum-pill" data-cum-total>${focusMins} <small>分钟</small></strong>
+          </div>
+          <div class="sakuga-storm-wrap">
+            <div class="sakuga-storm-head"><span>本周目标进度</span><strong data-goal-label>${Math.round(goalRatio * 100)}%（${focusMins} / ${weeklyGoalMins}分）</strong></div>
+            <div class="sakuga-storm-track"><span data-goal-bar></span></div>
+            <input type="range" class="sakuga-slider" id="web-goal-slider" min="30" max="300" step="15" value="${weeklyGoalMins}" aria-label="本周专注目标分钟">
+          </div>
+        </div>
+        ${subtasks.length ? `<div class="sakuga-preview-box"><strong>微步骤清单</strong><div class="sakuga-subtask-list">${subtasks.map(st => `<label class="sakuga-subtask-row"><input type="checkbox" data-copilot="subtask-toggle" data-task-id="${esc(task.id)}" data-subtask-id="${esc(st.id)}" ${st.done ? 'checked' : ''}><span class="${st.done ? 'done' : ''}">${esc(st.title)}</span><small>${st.minutes || 15} 分钟</small></label>`).join('')}</div></div>` : ''}
         <div class="editor-footer">
           <button type="button" class="button secondary" data-copilot="focus-pause">${focus.paused ? '继续计时' : '暂停'}</button>
           <button type="button" class="button secondary" data-copilot="focus-extend">+15分顺延</button>
@@ -368,23 +372,26 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         </div>
       </div>`;
       // Set scaleX via JS for strict CSP compliance
-      const bar = dialog.querySelector('.sakuga-storm-track span');
+      const bar = dialog.querySelector('[data-focus-bar]');
       if (bar) bar.style.transform = `scaleX(${ratio})`;
+      const gbar = dialog.querySelector('[data-goal-bar]');
+      if (gbar) gbar.style.transform = `scaleX(${goalRatio})`;
     } else if (activeModal === 'timetable') {
+      dialog.setAttribute('aria-label', '导入课表与固定日程');
       const events = timetablePreview?.events || [];
       const activePeriods = getActivePeriods();
       const sourceLabels = {
-        'vision-schedule-v1': '多模态视觉直读',
-        'ocr-grid-2d-v1': 'RapidOCR 2D 网格重构',
-        'llm-schedule-grid-v1': 'AI + 2D 网格联合解析',
-        'llm-grid-ocr-v2': 'AI + 2D 网格联合解析',
-        'llm-schedule-v1': 'AI 语义解析',
-        'ics-import-v1': 'ICS 日历精准导入',
-        'html-import-v1': '教务网页 HTML 精准导入',
-        'csv-import-v1': 'CSV 表格精准导入',
-        'wakeup-import-v1': 'WakeUp 课表精准导入',
-        'rules-schedule-v2': '节次/时间规则解析',
-        'rules-schedule-v1': '时间规则解析',
+        'vision-schedule-v1': '视觉识图',
+        'ocr-grid-2d-v1': '本地识图',
+        'llm-schedule-grid-v1': 'AI 识图',
+        'llm-grid-ocr-v2': 'AI 识图',
+        'llm-schedule-v1': 'AI 识别',
+        'ics-import-v1': 'ICS 导入',
+        'html-import-v1': '网页课表导入',
+        'csv-import-v1': 'CSV 导入',
+        'wakeup-import-v1': 'WakeUp 导入',
+        'rules-schedule-v2': '规则识别',
+        'rules-schedule-v1': '规则识别',
         manual: '手动编辑'
       };
       const engineKey = timetablePreview?.engine || timetablePreview?.source || '';
@@ -393,48 +400,13 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       const rawOcrText = timetablePreview?.ocr_text || timetablePreview?.raw_text || '';
       dialog.innerHTML = `<div class="sakuga-modal-body tt-modal-body">
         <header class="editor-heading">
-          <div><h2>智能课表 / 固定日程导入</h2></div>
+          <div><h2>导入课表 / 固定日程</h2></div>
           <button type="button" class="icon-button" data-copilot="close" aria-label="关闭课表导入">✕</button>
         </header>
-        <p class="editor-help">支持「截图/文字 OCR（2D 网格 + 高清增强 + 视觉大模型）」或「.ics / .csv / WakeUp 文件 100% 精准导入」，按当前周（${esc(state.weekStart)} 起）批量写入。</p>
         <div class="sakuga-mode-pills">
-          <button type="button" class="button ${timetableMode === 'image' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="image">📸 截图 / 文字识别</button>
-          <button type="button" class="button ${timetableMode === 'file' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="file">📄 导入 .ics / .html / WakeUp</button>
+          <button type="button" class="button ${timetableMode === 'image' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="image">截图 / 文字识别</button>
+          <button type="button" class="button ${timetableMode === 'file' ? '' : 'secondary'}" data-copilot="timetable-mode" data-mode="file">导入 .ics / .html / WakeUp</button>
         </div>
-        <div class="tt-free-api-strip">
-          <span>${state.health?.vision_enabled ? '🟢 已启用免费/云端视觉多模态直读' : '💡 本地 RapidOCR 2D 网格已就绪 · 可选接入免费云端视觉大模型提升复杂彩图精度'}</span>
-          <button type="button" class="button secondary tt-mini-btn" data-copilot="tt-free-api-toggle">${timetableShowFreeApi ? '收起配置' : '🎁 接入免费 API'}</button>
-        </div>
-        ${timetableShowFreeApi ? `<div class="sakuga-preview-box">
-          <strong>一键接入有免费额度的视觉大模型 / 高精度位置 OCR（免重启即刻生效）</strong>
-          <div class="field">
-            <label for="web-free-provider">选择免费服务商</label>
-            <select id="web-free-provider" class="field-input" data-copilot="free-provider-select">
-              <option value="deepseek" ${freeProviderId === 'deepseek' ? 'selected' : ''}>DeepSeek 官方 · deepseek-chat（国内直连 · 全站小序 AI + 2D OCR 联合解析）</option>
-              <option value="zhipu_free" ${freeProviderId === 'zhipu_free' ? 'selected' : ''}>智谱 BigModel · GLM-4V-Flash 视觉 + GLM-4-Flash（永久免费 · 国内直连）</option>
-              <option value="siliconflow_free" ${freeProviderId === 'siliconflow_free' ? 'selected' : ''}>硅基流动 · Qwen2.5-VL-7B 视觉（免费模型 · 国内直连）</option>
-              <option value="baidu_ocr_free" ${freeProviderId === 'baidu_ocr_free' ? 'selected' : ''}>百度智能云 · 高精度含位置版 OCR（每月免费 1000 次）</option>
-              <option value="gemini_free" ${freeProviderId === 'gemini_free' ? 'selected' : ''}>Google Gemini 2.5 Flash（免费额度 · 需代理）</option>
-            </select>
-          </div>
-          <div class="tt-config-grid">
-            <div class="field">
-              <label for="web-free-apikey">API Key</label>
-              <input id="web-free-apikey" class="field-input" type="password" placeholder="粘贴申请的免费 API Key" value="${esc(freeApiKey)}">
-            </div>
-            ${freeProviderId === 'baidu_ocr_free' ? `<div class="field">
-              <label for="web-free-secret">Secret Key（仅百度需要）</label>
-              <input id="web-free-secret" class="field-input" type="password" placeholder="百度 Secret Key" value="${esc(freeSecretKey)}">
-            </div>` : `<div class="field">
-              <label>密钥申请入口</label>
-              <a class="button secondary tt-mini-btn" target="_blank" rel="noopener noreferrer" href="${freeProviderId === 'deepseek' ? 'https://platform.deepseek.com/api_keys' : freeProviderId === 'zhipu_free' ? 'https://open.bigmodel.cn/usercenter/apikeys' : freeProviderId === 'siliconflow_free' ? 'https://cloud.siliconflow.cn/account/ak' : 'https://aistudio.google.com/apikey'}">↗ 前往官网获取 Key</a>
-            </div>`}
-          </div>
-          <div class="tt-preview-head">
-            <small class="muted">${esc(freeApiStatus || '密钥仅保存在您本机 .env（已进 .gitignore，不会上传）')}</small>
-            <button type="button" class="button tt-mini-btn" data-copilot="free-provider-save" ${timetableBusy ? 'disabled' : ''}>连接并实测激活</button>
-          </div>
-        </div>` : ''}
         <div class="tt-config-grid">
           <div class="field">
             <label for="web-timetable-preset">学校作息节次</label>
@@ -447,7 +419,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
           </div>
           <div class="field">
             <label for="web-timetable-week">当前周次（可选，过滤单双周）</label>
-            <input id="web-timetable-week" class="field-input" type="number" min="1" max="30" placeholder="如 6（留空不过滤）" value="${esc(timetableTargetWeek)}">
+            <input id="web-timetable-week" class="field-input" type="number" min="1" max="30" placeholder="输入周次" value="${esc(timetableTargetWeek)}">
           </div>
         </div>
         ${timetableShowBellEditor ? `<div class="sakuga-preview-box tt-bell-editor">
@@ -467,20 +439,28 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         ${timetableMode === 'image' ? `
         <div class="field">
           <label for="web-timetable-file">选择课表截图（支持教务系统 / WakeUp 截图）</label>
-          <input id="web-timetable-file" class="field-input" type="file" accept="image/*" data-copilot="timetable-file">
+          <label class="sakuga-file-picker ${timetableImg ? 'has-file' : ''}" for="web-timetable-file">
+            <input id="web-timetable-file" class="sakuga-file-native" type="file" accept="image/*" data-copilot="timetable-file">
+            <span class="sakuga-file-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m21 15-5-5-6 6-2-2-5 5"/></svg><span>${timetableImg ? '更换截图' : '选择文件'}</span></span>
+            <span class="sakuga-file-name">${timetableImg ? esc(timetableImg.name) : '未选择文件'}</span>
+            ${timetableImg ? '<span class="sakuga-file-ready">已就绪</span>' : ''}
+          </label>
           <div class="tt-img-meta">
-            ${timetableImg ? `<small class="muted">已选截图：${esc(timetableImg.name)}</small>` : '<small class="muted">建议上传清晰原图，将自动执行 2D 表格坐标重构</small>'}
-            <label class="tt-checkbox-inline"><input type="checkbox" data-copilot="timetable-enhance" ${timetableEnhanceImage ? 'checked' : ''}> 高清增强（超分+锐化）</label>
+            <label class="tt-checkbox-inline"><input type="checkbox" data-copilot="timetable-enhance" ${timetableEnhanceImage ? 'checked' : ''}> 清晰度增强</label>
           </div>
         </div>
         <div class="field">
           <label for="web-timetable-text">或粘贴课表 / 节次文字</label>
-          <textarea id="web-timetable-text" class="field-input" rows="3" placeholder="支持具体时间或节次，例如：&#10;周一 第1-2节 高等数学 南教101&#10;周三 14:00-15:40 软件工程实验 实验楼302">${esc(timetableText)}</textarea>
+          <textarea id="web-timetable-text" class="field-input" rows="3" placeholder="输入课表文本">${esc(timetableText)}</textarea>
         </div>` : `
         <div class="field">
           <label for="web-timetable-doc">选择课表文件（.ics / .html 教务保存网页 / .csv / .wakeup_schedule）</label>
-          <input id="web-timetable-doc" class="field-input" type="file" accept=".ics,.html,.htm,.csv,.tsv,.txt,.wakeup_schedule,.json" data-copilot="timetable-doc">
-          ${timetableFile ? `<small class="muted">已载入文件：${esc(timetableFile.name)}（${timetableFile.content.length} 字符）</small>` : '<small class="muted">支持教务系统 Ctrl+S 保存的 .html 课表网页、WakeUp 导出文件或 .ics/.csv，准确率 100%</small>'}
+          <label class="sakuga-file-picker ${timetableFile ? 'has-file' : ''}" for="web-timetable-doc">
+            <input id="web-timetable-doc" class="sakuga-file-native" type="file" accept=".ics,.html,.htm,.csv,.tsv,.txt,.wakeup_schedule,.json" data-copilot="timetable-doc">
+            <span class="sakuga-file-btn tone-sky"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M12 18v-6m-3 3 3-3 3 3"/></svg><span>${timetableFile ? '更换文件' : '选择文件'}</span></span>
+            <span class="sakuga-file-name">${timetableFile ? esc(timetableFile.name) : '未选择文件'}</span>
+            ${timetableFile ? '<span class="sakuga-file-ready">已载入</span>' : ''}
+          </label>
         </div>`}
         ${timetablePreview ? `<div class="sakuga-preview-box tt-preview-box">
           <div class="tt-preview-head">
@@ -492,67 +472,39 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
           </div>
           ${previewNotice ? `<small class="muted">${esc(previewNotice)}</small>` : ''}
           ${events.length ? `<div class="tt-edit-list">${events.map((ev, i) => `<div class="tt-edit-row">
-            <input type="checkbox" data-copilot="timetable-check" data-idx="${i}" ${timetableSelected.has(i) ? 'checked' : ''} aria-label="选择第${i + 1}条">
-            <input type="text" class="field-input tt-title-input" data-tt-field="title" data-idx="${i}" value="${esc(ev.title)}" placeholder="课程名称与地点">
-            <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="start_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.start_at))}" aria-label="开始时间">
-            <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="end_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.end_at))}" aria-label="结束时间">
-            ${ev.conflict_with ? '<span class="tag warning">冲突</span>' : '<span class="tag success">可导</span>'}
-            <button type="button" class="icon-button tt-del-btn" data-copilot="timetable-delete" data-idx="${i}" aria-label="删除">✕</button>
-          </div>`).join('')}</div>` : '<p class="muted">未自动解析出课程，可点击右上角「+ 手动补加」或切换文件导入。</p>'}
+            <div class="tt-edit-top">
+              <input type="checkbox" data-copilot="timetable-check" data-idx="${i}" ${timetableSelected.has(i) ? 'checked' : ''} aria-label="选择第${i + 1}条">
+              <input type="text" class="field-input tt-title-input" data-tt-field="title" data-idx="${i}" value="${esc(ev.title)}" placeholder="课程名称与地点">
+              ${ev.conflict_with ? '<span class="tag warning">冲突</span>' : '<span class="tag success">可导</span>'}
+              <button type="button" class="icon-button tt-del-btn" data-copilot="timetable-delete" data-idx="${i}" aria-label="删除">✕</button>
+            </div>
+            <div class="tt-edit-times">
+              <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="start_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.start_at))}" aria-label="开始时间">
+              <span class="tt-time-sep">至</span>
+              <input type="datetime-local" class="field-input tt-dt-input" data-tt-field="end_at" data-idx="${i}" value="${esc(isoToLocalInput(ev.end_at))}" aria-label="结束时间">
+            </div>
+          </div>`).join('')}</div>` : '<p class="muted">没认出课程，点右上角「+ 手动补加」或换文件导入试试。</p>'}
           ${rawOcrText ? `<details class="tt-raw-details"><summary>查看原始 OCR 提取文本</summary><pre class="tt-raw-pre">${esc(rawOcrText)}</pre></details>` : ''}
         </div>` : ''}
         <div class="editor-footer">
           ${timetableMode === 'image' ? '<button type="button" class="button secondary" data-copilot="timetable-sample">示例课表</button>' : ''}
-          <button type="button" class="button secondary" data-copilot="timetable-parse" ${timetableBusy ? 'disabled' : ''}>${timetableBusy ? '正在解析…' : (timetableMode === 'image' ? 'AI + 2D OCR 解析' : '解析课表文件')}</button>
+          <button type="button" class="button secondary" data-copilot="timetable-parse" ${timetableBusy ? 'disabled' : ''}>${timetableBusy ? '正在识别…' : (timetableMode === 'image' ? '识别课表' : '解析课表文件')}</button>
           <button type="button" class="button" data-copilot="timetable-import" ${timetableSelected.size && !timetableBusy ? '' : 'disabled'}>批量写入 (${timetableSelected.size})</button>
         </div>
       </div>`;
-    } else if (activeModal === 'insights') {
-      const brief = insightsData?.daily_brief || insightsData?.morning_brief;
-      const rev = insightsData?.weekly_review;
-      const cal = rev?.calibration;
-      const completed7d = rev?.completed_7d ?? rev?.completed_tasks_7d ?? 0;
-      const savedBuf = rev?.saved_buffer_minutes ?? rev?.saved_buffer_minutes_7d ?? 0;
-      const focusMins = rev?.total_focus_minutes ?? rev?.focus_minutes_7d ?? 0;
-      const goalRatio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
-      dialog.innerHTML = `<div class="sakuga-modal-body">
-        <header class="editor-heading">
-          <div class="sakuga-modal-title-row"><canvas class="sakuga-orb-canvas sm" data-sakuga-orb="searching"></canvas><h2>每日效能复盘与耗时自校准</h2></div>
-          <button type="button" class="icon-button" data-copilot="close" aria-label="关闭复盘洞察">✕</button>
-        </header>
-        ${!insightsData ? '<p class="muted">正在从后端拉取真实效能复盘数据…</p>' : `
-        <div class="sakuga-metrics-grid">
-          <div class="sakuga-metric-tile"><span>近7天完成</span><strong>${completed7d} <small>项</small></strong></div>
-          <div class="sakuga-metric-tile"><span>顺路省时</span><strong>${savedBuf} <small>分</small></strong></div>
-          <div class="sakuga-metric-tile"><span>累计专注</span><strong>${focusMins} <small>分</small></strong></div>
-        </div>
-        <div class="sakuga-storm-wrap">
-          <div class="sakuga-storm-head"><span>本周专注目标进度（拖动 #1-268 滑块设定）</span><strong data-goal-label>${Math.round(goalRatio * 100)}%（${focusMins} / ${weeklyGoalMins}分）</strong></div>
-          <div class="sakuga-storm-track"><span data-goal-bar></span></div>
-          <input type="range" class="sakuga-slider" id="web-goal-slider" min="30" max="300" step="15" value="${weeklyGoalMins}" aria-label="本周专注目标分钟">
-        </div>
-        <div class="sakuga-preview-box">
-          <strong>估算偏差与 AI 建议</strong>
-          <p>${esc(cal?.suggestion || brief?.headline || '完成首次专注后即可自动分析估算偏差并校准后续排程。')}</p>
-        </div>`}
-        <div class="editor-footer">
-          <button type="button" class="button secondary" data-copilot="insights-refresh">刷新复盘</button>
-          <button type="button" class="button" data-copilot="focus-quick">立即开启 25 分钟专注 →</button>
-        </div>
-      </div>`;
-      const gbar = dialog.querySelector('[data-goal-bar]');
-      if (gbar) gbar.style.transform = `scaleX(${goalRatio})`;
     }
     refreshSakugaMotionDom();
   }
 
   async function openModal(kind, opts = {}) {
-    if (!dialog) return;
+    if (!dialog || kind === 'voice' || kind === 'insights') return;
     activeModal = kind;
-    if (kind === 'voice' && opts.mode) voiceMode = opts.mode;
-    if (kind === 'disruption' && typeof opts.text === 'string' && opts.text.trim()) {
-      disruptionText = opts.text.trim();
-      disruptionPreview = null;
+    if (kind === 'disruption') {
+      disruptionError = '';
+      if (typeof opts.text === 'string' && opts.text.trim()) {
+        disruptionText = opts.text.trim();
+        disruptionPreview = null;
+      }
     }
     if (kind === 'focus' && !focus) {
       const firstPending = state.tasks.find(t => t.status !== 'done');
@@ -566,19 +518,19 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (!dialog.open) dialog.showModal();
     renderIsland();
     renderModal();
-    if (kind === 'disruption' && typeof opts.text === 'string' && opts.text.trim()) {
+    if (kind === 'focus') {
+      refreshFocusStats();
+    } else if (kind === 'disruption' && typeof opts.text === 'string' && opts.text.trim()) {
+      disruptionBusy = true;
+      renderModal();
       try {
-        disruptionPreview = await api('/copilot/disruption', 'POST', { text: disruptionText, apply: false });
-        renderModal();
+        disruptionPreview = await api('/copilot/disruption', 'POST', { text: disruptionText, apply_now: false, timezone: userTz });
+        disruptionError = '';
       } catch (err) {
-        setNotice(err.message || '突发变动解析失败');
-      }
-    } else if (kind === 'insights') {
-      try {
-        insightsData = await api('/insights/daily');
+        disruptionError = err.message || '临时变动解析失败，请稍后重试。';
+      } finally {
+        disruptionBusy = false;
         renderModal();
-      } catch (err) {
-        setNotice(err.message || '复盘数据加载失败');
       }
     }
   }
@@ -627,8 +579,6 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (t.id === 'web-voice-input') voiceText = t.value;
     else if (t.id === 'web-disruption-input') disruptionText = t.value;
     else if (t.id === 'web-timetable-text') timetableText = t.value;
-    else if (t.id === 'web-free-apikey') freeApiKey = t.value.trim();
-    else if (t.id === 'web-free-secret') freeSecretKey = t.value.trim();
     else if (t.id === 'web-timetable-week') {
       timetableTargetWeek = t.value.trim();
       localStorage.setItem('lifepilot.targetWeek', timetableTargetWeek);
@@ -649,14 +599,15 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       }
     } else if (t.id === 'web-goal-slider') {
       weeklyGoalMins = Number(t.value || 120);
-      const rev = insightsData?.weekly_review;
+      localStorage.setItem('lifepilot.weeklyGoalMins', String(weeklyGoalMins));
+      const rev = focusStatsData?.weekly_review;
       const focusMins = rev?.total_focus_minutes ?? rev?.focus_minutes_7d ?? 0;
       const ratio = Math.min(1, focusMins / Math.max(15, weeklyGoalMins));
       const lbl = dialog.querySelector('[data-goal-label]');
       const bar = dialog.querySelector('[data-goal-bar]');
       if (lbl) lbl.textContent = `${Math.round(ratio * 100)}%（${focusMins} / ${weeklyGoalMins}分）`;
       if (bar) bar.style.transform = `scaleX(${ratio})`;
-      const rect = dialog.querySelector('.sakuga-storm-track')?.getBoundingClientRect();
+      const rect = bar?.closest('.sakuga-storm-track')?.getBoundingClientRect();
       if (rect && ratio > 0) sakugaStage.emitStormProgress(rect, ratio);
     }
   });
@@ -717,11 +668,6 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         }
       }
       timetableFile = { name: file.name, content };
-      renderModal();
-    } else if (t.dataset.copilot === 'free-provider-select') {
-      freeProviderId = t.value;
-      localStorage.setItem('lifepilot.freeProviderId', freeProviderId);
-      freeApiStatus = '';
       renderModal();
     } else if (t.dataset.copilot === 'timetable-preset') {
       timetableBellPreset = t.value;
@@ -797,30 +743,49 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       }
     } else if (act === 'disruption-sample') {
       disruptionText = btn.dataset.text || '';
+      disruptionPreview = null;
+      disruptionError = '';
       renderModal();
     } else if (act === 'disruption-preview') {
       const text = (dialog.querySelector('#web-disruption-input')?.value || disruptionText).trim();
-      if (!text) return;
-      disruptionText = text;
-      try {
-        disruptionPreview = await api('/copilot/disruption', 'POST', { text, apply: false });
+      if (!text) {
+        disruptionError = '先写一句临时变动，比如「下午三点加个组会」。';
         renderModal();
+        return;
+      }
+      disruptionText = text;
+      disruptionError = '';
+      disruptionBusy = true;
+      renderModal();
+      try {
+        disruptionPreview = await api('/copilot/disruption', 'POST', { text, apply_now: false, timezone: userTz });
       } catch (err) {
-        setNotice(err.message || '突发变动解析失败');
+        disruptionError = err.message || '解析失败，换个说法再试一次。';
+      } finally {
+        disruptionBusy = false;
+        renderModal();
       }
     } else if (act === 'disruption-apply') {
       const text = (dialog.querySelector('#web-disruption-input')?.value || disruptionText).trim();
       if (!text) return;
+      disruptionBusy = true;
+      disruptionError = '';
+      renderModal();
       try {
-        await api('/copilot/disruption', 'POST', { text, apply: true });
+        await api('/copilot/disruption', 'POST', { text, apply_now: true, timezone: userTz });
         await load();
         await loadPlans();
+        disruptionPreview = null;
+        disruptionText = '';
         closeModal();
         show('plans');
-        setNotice('已应用突发变动并生成双策略重排方案！');
+        setNotice('变动已记下，新方案也排好了。');
         render();
       } catch (err) {
-        setNotice(err.message || '应用突发变动失败');
+        disruptionError = err.message || '应用变动失败，请重试。';
+        renderModal();
+      } finally {
+        disruptionBusy = false;
       }
     } else if (act === 'focus-minimize') {
       closeModal();
@@ -848,39 +813,13 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         title: firstPending?.title || '沉浸专注时段',
         plannedMinutes: 25
       });
-    } else if (act === 'tt-free-api-toggle') {
-      timetableShowFreeApi = !timetableShowFreeApi;
-      renderModal();
-    } else if (act === 'free-provider-save') {
-      const keyVal = (dialog.querySelector('#web-free-apikey')?.value || freeApiKey).trim();
-      const secVal = (dialog.querySelector('#web-free-secret')?.value || freeSecretKey).trim();
-      if (!keyVal) {
-        freeApiStatus = '请先粘贴免费 API Key';
-        renderModal();
-        return;
-      }
-      timetableBusy = true;
-      freeApiStatus = '正在实测连通性并激活…';
-      renderModal();
-      try {
-        const res = await api('/copilot/configure-provider', 'POST', {
-          provider_id: freeProviderId,
-          api_key: keyVal,
-          secret_key: secVal || null,
-          persist_env: true,
-          verify: true
-        });
-        state.health = await api('/health').catch(() => state.health);
-        freeApiStatus = `✅ 已成功激活：${res.provider_name}`;
-        setNotice(`已连接并激活免费服务：${res.provider_name}`);
-      } catch (err) {
-        freeApiStatus = `❌ ${err.message || '连接验证失败'}`;
-      } finally {
-        timetableBusy = false;
-        renderModal();
-      }
     } else if (act === 'timetable-mode') {
-      timetableMode = btn.dataset.mode || 'image';
+      const nextMode = btn.dataset.mode || 'image';
+      if (nextMode !== timetableMode) {
+        timetableMode = nextMode;
+        timetablePreview = null;
+        timetableSelected = new Set();
+      }
       renderModal();
     } else if (act === 'timetable-bell-toggle') {
       timetableShowBellEditor = !timetableShowBellEditor;
@@ -921,7 +860,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
       const customPeriodsPayload = Array.isArray(timetableCustomPeriods) && timetableCustomPeriods.length ? timetableCustomPeriods : null;
       if (timetableMode === 'file') {
         if (!timetableFile) {
-          setNotice('请先选择 .ics / .csv / .wakeup_schedule 文件');
+          setNotice('先选一个课表文件再解析。');
           return;
         }
         timetableBusy = true;
@@ -946,7 +885,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         const text = (dialog.querySelector('#web-timetable-text')?.value || timetableText).trim();
         timetableText = text;
         if (!text && !timetableImg) {
-          setNotice('请先上传课表截图或输入课表文字');
+          setNotice('先传张课表截图，或贴段文字再解析。');
           return;
         }
         timetableBusy = true;
@@ -985,14 +924,11 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
         await load();
         closeModal();
         show('calendar');
-        setNotice(`已批量导入 ${events.length} 条固定日程到周日历！`);
+        setNotice(`已把 ${events.length} 条日程写进周日历。`);
         render();
       } catch (err) {
         setNotice(err.message || '批量导入失败');
       }
-    } else if (act === 'insights-refresh') {
-      insightsData = await api('/insights/daily');
-      renderModal();
     }
   });
 

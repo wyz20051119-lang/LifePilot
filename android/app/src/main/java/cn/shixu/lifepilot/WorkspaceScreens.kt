@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -153,14 +154,14 @@ fun TodayScreen(vm: PilotViewModel) {
                         items = listOf(
                             SakugaCreateMenuItem(
                                 title = "快速记任务",
-                                subtitle = "秒建待办与截止时间",
+                                subtitle = "记下待办和截止时间",
                                 badgeColor = Color(0xFFFFE77A),
                                 icon = LifePilotIcons.Tasks,
                                 onClick = { vm.openQuickAdd(day) }
                             ),
                             SakugaCreateMenuItem(
                                 title = "添加固定日程",
-                                subtitle = "课程、会议或固定占位",
+                                subtitle = "记下课程、会议或固定安排",
                                 badgeColor = Color(0xFF9EDBFF),
                                 icon = LifePilotIcons.Calendar,
                                 onClick = { vm.openEventModal(null, day) }
@@ -173,15 +174,15 @@ fun TodayScreen(vm: PilotViewModel) {
                                 onClick = { vm.openVoiceStudio("inbox") }
                             ),
                             SakugaCreateMenuItem(
-                                title = "突发一键重排",
-                                subtitle = "一句话生成双策略应急方案",
+                                title = "临时变动重排",
+                                subtitle = "说一句变动，重新排计划",
                                 badgeColor = Color(0xFFFFCB91),
                                 icon = LifePilotIcons.Bolt,
                                 onClick = { vm.openDisruptionDialog() }
                             ),
                             SakugaCreateMenuItem(
-                                title = "拍课表导入",
-                                subtitle = "OCR 识图批量写入周日历",
+                                title = "导入课表",
+                                subtitle = "拍照或传文件写进周日历",
                                 badgeColor = Color(0xFF9BF2BA),
                                 icon = LifePilotIcons.ScanImport,
                                 onClick = { vm.openScheduleImportDialog() }
@@ -228,7 +229,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     icon = LifePilotIcons.CheckDone,
                     label = "当日完成",
                     value = "$completedOnDayCount",
-                    unit = "",
+                    unit = "件",
                     onClick = null,
                     enabled = !vm.busy,
                     modifier = Modifier.weight(1f)
@@ -255,9 +256,9 @@ fun TodayScreen(vm: PilotViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("今日推进风暴进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                    Text("今日完成进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
                     Text(
-                        if (totalForProgress == 0) "待开启" else "${(todayProgress * 100).toInt()}%（$completedOnDayCount / $totalForProgress）",
+                        if (totalForProgress == 0) "待开始" else "${(todayProgress * 100).toInt()}%（$completedOnDayCount / $totalForProgress）",
                         style = MaterialTheme.typography.labelSmall,
                         color = glass.fogBlue
                     )
@@ -280,7 +281,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { vm.planSelectedDay(day) }, enabled = !vm.busy) {
-                        Text("安排这一天", color = glass.fogBlue)
+                        Text("排一下今天", color = glass.fogBlue)
                     }
                     GlassSecondaryButton(
                         onClick = { showDayPicker = true },
@@ -326,13 +327,13 @@ fun TodayScreen(vm: PilotViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "计划有待更新。时间线展示上次确认的安排。",
+                            "任务有变动，这里还是上次确认的安排。",
                             style = MaterialTheme.typography.bodySmall,
                             color = glass.carbonInk,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = { vm.requestNavigate("plans") }, enabled = !vm.busy) {
-                            Text("查看调整", color = glass.fogBlue)
+                            Text("去看看", color = glass.fogBlue)
                         }
                     }
                 }
@@ -344,8 +345,8 @@ fun TodayScreen(vm: PilotViewModel) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("时间还留着空白", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
-                    Text("添加固定日程，或为待办生成一份安排。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    Text("今天还空着", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
+                    Text("记个日程，或者让系统帮你把今天的待办排一排。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                     Spacer(Modifier.height(4.dp))
                     GlassSecondaryButton(onClick = { vm.openEventModal(null, day) }, enabled = !vm.busy) {
                         Text("添加日程")
@@ -457,12 +458,12 @@ fun TodayScreen(vm: PilotViewModel) {
                     horizontalAlignment = Alignment.Start
                 ) {
                     Text(
-                        "没有待办事项。享受这份轻松吧。",
+                        "今天没待办，正好歇会儿。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.mutedInk
                     )
                     Text(
-                        "你可以直接快速新增，或到信息收集箱贴入一段通知/截图，让拾序帮你整理。",
+                        "点快速新增，或把通知文字、截图丢进收集箱，让拾序帮你整理。",
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.mutedInk.copy(alpha = 0.85f)
                     )
@@ -492,9 +493,9 @@ fun TodayScreen(vm: PilotViewModel) {
     val todayAiPilotCard: @Composable () -> Unit = {
         val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
         val hasHistory = vm.assistantMessages.isNotEmpty()
-        val isOpen = vm.assistantExpanded || hasHistory || vm.assistantBusy
+        val isOpen = vm.assistantExpanded
         val llmOnline = vm.llmConfigured
-        val modelLabel = if (llmOnline) "DeepSeek · 已连接" else "本地智能引擎"
+        val modelLabel = if (llmOnline) "DeepSeek · 已连接" else "本地模式"
 
         GlassCard(strong = true, cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
             Row(
@@ -527,7 +528,6 @@ fun TodayScreen(vm: PilotViewModel) {
                                 Text(modelLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = SakugaColors.Ink)
                             }
                         }
-                        Text("一句话直接增改待办、写日历、排计划或拉起专注。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                     }
                 }
                 if (hasHistory) {
@@ -604,7 +604,7 @@ fun TodayScreen(vm: PilotViewModel) {
                 OutlinedTextField(
                     value = vm.assistantDraft,
                     onValueChange = { vm.updateAssistantDraft(it) },
-                    placeholder = { Text("告诉小序想做什么… 如：规划今天安排 / 记一条拿快递", style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text("告诉小序想做什么......", style = MaterialTheme.typography.bodySmall) },
                     singleLine = true,
                     enabled = !vm.assistantBusy,
                     shape = RoundedCornerShape(999.dp),
@@ -621,7 +621,7 @@ fun TodayScreen(vm: PilotViewModel) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     Triple("总结今日重点", "帮我总结一下今天最紧要的待办和安排建议", Color(0xFFFFE77A)),
-                    Triple("规划今日排程", "帮我基于现有待办和固定日程，生成一份今天的时空顺路排程方案", Color(0xFF9EDBFF)),
+                    Triple("规划今日排程", "帮我把今天的待办和固定日程排个顺路顺序", Color(0xFF9EDBFF)),
                     Triple("记一条拿快递", "帮我新建一条任务：去菜鸟驿站拿快递，今天18:00前截止，地点菜鸟驿站，预计15分钟", Color(0xFFFFB8DB)),
                     Triple("开启25分专注", "挑出我现在最紧急的一项任务，立刻帮我开启 25 分钟沉浸专注", Color(0xFF9BF2BA))
                 ).forEach { (label, prompt, bg) ->
@@ -641,7 +641,7 @@ fun TodayScreen(vm: PilotViewModel) {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("todayScreen")) {
-        val isWide = maxWidth >= 820.dp
+        val isWide = maxWidth >= 680.dp
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = if (isWide) 28.dp else 18.dp, vertical = if (isWide) 12.dp else 14.dp),
@@ -702,20 +702,20 @@ private fun StatTile(
         modifier = modifier
             .clip(shape)
             .let { m -> if (onClick != null) m.clickable(enabled = enabled, onClick = onClick) else m }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 6.dp, vertical = 10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = glass.mutedInk,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(12.dp)
                 )
-                Text(label, style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = glass.mutedInk, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -865,7 +865,6 @@ fun WeekCalendarScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("周日历", style = MaterialTheme.typography.headlineMedium, color = glass.carbonInk)
-                            Text("把固定的时间与想做的事，放在同一张日历里。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                         }
                         GlassSecondaryButton(
                             onClick = { vm.exportCurrentWeekIcs(onExportIcs) },
@@ -1035,7 +1034,7 @@ fun QuickAddDialog(vm: PilotViewModel) {
                                 .border(1.5.dp, inkColor, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 9.dp, vertical = 2.dp)
                         ) {
-                            Text("QUICK CAPTURE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = Color.White)
+                            Text("快速新建", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = Color.White)
                         }
                         Text("快速新增任务", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = glass.carbonInk)
                     }
@@ -1050,11 +1049,6 @@ fun QuickAddDialog(vm: PilotViewModel) {
                         TextButton(onClick = { vm.closeQuickAdd() }, enabled = !vm.busy) { Text("关闭", color = glass.mutedInk) }
                     }
                 }
-                Text(
-                    "一键套模板、点选标签或拨动滑块，3 秒把念头落地成正式任务。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.mutedInk
-                )
 
                 Column(
                     modifier = Modifier
@@ -1070,7 +1064,6 @@ fun QuickAddDialog(vm: PilotViewModel) {
 
                     // One-click scenario templates strip
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("场景模板 · 一键预填", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = glass.carbonInk)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             templates.forEach { tpl ->
                                 Box(

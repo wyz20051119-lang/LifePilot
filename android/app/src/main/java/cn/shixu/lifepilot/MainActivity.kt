@@ -269,9 +269,7 @@ fun PilotApp(
             DockNavItem("plans", "计划", LifePilotIcons.PlansClock)
         )
     }
-    val wideNavItems = remember {
-        mobileNavItems + DockNavItem("insights", "复盘", LifePilotIcons.Insights)
-    }
+    val wideNavItems = mobileNavItems
     val sidebarTools = listOf(
         SidebarToolAction(
             key = "disruption",
@@ -571,7 +569,7 @@ private fun WorkspaceTopBar(
                             size = 34.dp
                         )
                         DropdownMenu(expanded = showMobileTools, onDismissRequest = { showMobileTools = false }) {
-                            DropdownMenuItem(text = { Text("突发状况 · 一句话调整") }, onClick = { showMobileTools = false; vm.openDisruptionDialog() })
+                            DropdownMenuItem(text = { Text("临时变动重排") }, onClick = { showMobileTools = false; vm.openDisruptionDialog() })
                             DropdownMenuItem(text = { Text("语音随口记") }, onClick = { showMobileTools = false; onVoiceClick() })
                             DropdownMenuItem(text = { Text("沉浸专注计时") }, onClick = {
                                 showMobileTools = false
@@ -581,8 +579,7 @@ private fun WorkspaceTopBar(
                                     vm.startFocus(first?.optString("id"), first?.optString("title") ?: "沉浸专注时段", first?.optional("duration_minutes")?.toIntOrNull() ?: 25)
                                 }
                             })
-                            DropdownMenuItem(text = { Text("拍课表批量导入") }, onClick = { showMobileTools = false; vm.openScheduleImportDialog() })
-                            DropdownMenuItem(text = { Text("晨间简报与生活复盘") }, onClick = { showMobileTools = false; vm.requestNavigate("insights") })
+                            DropdownMenuItem(text = { Text("导入课表") }, onClick = { showMobileTools = false; vm.openScheduleImportDialog() })
                         }
                     }
                     GlassIconCircleButton(
@@ -635,11 +632,6 @@ fun Inbox(vm: PilotViewModel) {
     val headerCard: @Composable () -> Unit = {
         GlassCard(cornerRadius = 26.dp, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp)) {
             Text("信息收集箱", style = MaterialTheme.typography.headlineMedium, color = glass.carbonInk)
-            Text(
-                "先收下零散的信息，再把它整理成清楚的事。支持粘贴文字、跨应用划词「用拾序整理」及截图自动 OCR 识别。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = glass.mutedInk
-            )
         }
     }
 
@@ -652,7 +644,7 @@ fun Inbox(vm: PilotViewModel) {
             OutlinedTextField(
                 value = vm.input,
                 onValueChange = vm::editInput,
-                placeholder = { Text("例如：明天下午五点前去图书馆还书，周五之前取快递。") },
+                placeholder = { Text("输入或粘贴生活信息") },
                 minLines = 4,
                 enabled = !vm.busy,
                 shape = RoundedCornerShape(14.dp),
@@ -685,11 +677,11 @@ fun Inbox(vm: PilotViewModel) {
                             Text(vm.draftImageLabel ?: "已附带截图", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
                             Text(
                                 when {
-                                    vm.visionEnabled -> "将调用多模态视觉模型识别截图内容"
-                                    vm.llmConfigured && vm.ocrAvailable -> "将自动进行本地中文 OCR 识图并交由 AI 提取"
-                                    vm.ocrAvailable -> "将自动进行本地中文 OCR 识图并用规则引擎提取"
-                                    vm.llmConfigured -> "当前大模型仅支持文本，提交后可对照截图核对录入"
-                                    else -> "离线规则模式下提交后可对照截图录入"
+                                    vm.visionEnabled -> "提交后会自动识别截图内容"
+                                    vm.llmConfigured && vm.ocrAvailable -> "提交后会自动识图并提取任务"
+                                    vm.ocrAvailable -> "提交后会自动识图并整理任务"
+                                    vm.llmConfigured -> "当前模型暂不支持识图，提交后可对着截图核对"
+                                    else -> "当前为离线模式，提交后可对着截图核对"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glass.mutedInk
@@ -736,7 +728,7 @@ fun Inbox(vm: PilotViewModel) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("从碎片，到事务", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-                    Text("轻触任意步骤卡，扇形滑出快捷操作。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                    Text("轻触卡片可快捷操作", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                 }
                 SakugaThinkingOrb(mode = SakugaOrbMode.SEARCHING, size = 44.dp)
             }
@@ -963,13 +955,6 @@ fun ConfirmationScreen(vm: PilotViewModel) {
                     }
                 }
                 Text(activeSource.getString("text"), style = MaterialTheme.typography.bodyMedium, color = glass.carbonInk)
-                val engineName = when (activeSource.optString("extractor")) {
-                    "llm-multimodal-v1" -> "AI 大模型"
-                    "llm-ocr-v1" -> "AI + 本地 OCR"
-                    "rules-ocr-v1" -> "本地 OCR + 规则"
-                    else -> "离线规则"
-                }
-                GlassBadge("解析引擎 · $engineName", tone = "accent")
                 if (candidates.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("候选确认进度", style = MaterialTheme.typography.labelMedium, color = glass.mutedInk)
@@ -1042,14 +1027,10 @@ private fun CandidateReviewCard(
         ) {
             Text("候选任务 ${index + 1}", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!candidate.isNull("confidence")) {
-                    val pct = (candidate.optDouble("confidence", 0.0) * 100).toInt().coerceIn(0, 100)
-                    GlassBadge("置信度 $pct%", tone = "neutral")
-                }
                 if (!candidate.optBoolean("evidence_grounded", true)) {
-                    GlassBadge("证据待核对", tone = "warning")
+                    GlassBadge("需核对", tone = "warning")
                 }
-                GlassBadge(if (locked) "已确认保存" else "等待确认", tone = if (locked) "success" else "warning")
+                GlassBadge(if (locked) "已确认保存" else "待确认", tone = if (locked) "success" else "warning")
             }
         }
 
@@ -1059,7 +1040,7 @@ private fun CandidateReviewCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("提取依据", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                Text("依据", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
                 Text(candidate.getString("evidence"), style = MaterialTheme.typography.bodyMedium, color = glass.carbonInk)
             }
         }
@@ -1418,7 +1399,7 @@ fun TaskList(vm: PilotViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("总任务风暴完成度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                            Text("总任务进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
                             Text(
                                 if (vm.tasks.isEmpty()) "待创建" else "${(allTasksProgress * 100).toInt()}%（$doneTotalCount / ${vm.tasks.size}）",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1732,10 +1713,10 @@ fun TaskDetail(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("微步骤拆解清单", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
+                        Text("微步骤清单", style = MaterialTheme.typography.titleMedium, color = glass.carbonInk)
                         Text(
-                            if (subtasks.isEmpty()) "大任务不知道从哪下手？让 AI 拆成 3–5 个低阻力小步骤。"
-                            else "已完成 $doneCount / ${subtasks.size} 步，专注计时中也可同步勾选。",
+                            if (subtasks.isEmpty()) "把大任务拆成 3–5 步，专注时能顺手勾掉。"
+                            else "已完成 $doneCount / ${subtasks.size} 步，专注计时中也能同步勾选。",
                             style = MaterialTheme.typography.bodySmall,
                             color = glass.mutedInk
                         )

@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -251,7 +252,7 @@ fun DisruptionCopilotDialog(vm: PilotViewModel) {
                                 enabled = !vm.busy && hasAny,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("应用变动并生成双策略方案 →")
+                                Text("生成调整方案 →")
                             }
                         }
                     }
@@ -279,6 +280,8 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
     val focus = vm.activeFocus ?: return
     if (!focus.expanded) return
     val glass = LocalGlassPalette.current
+    val config = LocalConfiguration.current
+    val isCompactLandscape = config.screenWidthDp >= 560 && config.screenHeightDp < 520
     val mins = focus.remainingSeconds / 60
     val secs = focus.remainingSeconds % 60
     val progress = 1f - (focus.remainingSeconds.toFloat() / focus.totalSeconds.coerceAtLeast(1).toFloat())
@@ -293,12 +296,12 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
     ) {
         GlassCard(
             strong = true,
-            cornerRadius = 32.dp,
-            contentPadding = PaddingValues(26.dp),
+            cornerRadius = 28.dp,
+            contentPadding = PaddingValues(if (isCompactLandscape) 16.dp else 20.dp),
             modifier = Modifier
-                .widthIn(max = 500.dp)
-                .fillMaxWidth(0.90f)
-                .heightIn(max = 680.dp)
+                .widthIn(max = if (isCompactLandscape) 720.dp else 500.dp)
+                .fillMaxWidth(0.94f)
+                .heightIn(max = (config.screenHeightDp * 0.92f).dp)
                 .testTag("focusTimerDialog")
         ) {
             Column(
@@ -325,7 +328,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
 
                 // Crystal radial countdown ring
                 Box(
-                    modifier = Modifier.size(196.dp),
+                    modifier = Modifier.size(if (isCompactLandscape) 144.dp else 196.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -361,17 +364,69 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     }
                 }
 
-                // #1-270 Storm Progress Bar synced with live focus countdown!
+                // Current session progress bar
                 Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("专注风暴推进", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                        Text("本次专注进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
                         Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = MaterialTheme.typography.labelSmall, color = SakugaColors.Accent)
                     }
                     SakugaStormProgress(progress = progress)
+                }
+
+                // Cumulative focus & weekly goal (migrated from Daily Review)
+                val weeklyRev = vm.insights?.optJSONObject("weekly_review")
+                val cumFocusMins = weeklyRev?.optInt("total_focus_minutes", 0) ?: 0
+                var weeklyGoalMins by rememberSaveable { mutableStateOf(120) }
+                val goalProgress = (cumFocusMins.toFloat() / weeklyGoalMins.coerceAtLeast(15).toFloat()).coerceIn(0f, 1f)
+                Surface(
+                    color = if (glass.isDark) Color(0xFF211D52) else Color(0xFFF7F4FF),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.8.dp, if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("累计专注", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = glass.carbonInk)
+                            Surface(
+                                color = Color(0xFFFFE47A),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.5.dp, SakugaColors.Ink)
+                            ) {
+                                Text(
+                                    "$cumFocusMins 分钟",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = SakugaColors.Ink,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("本周目标进度", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                            Text("${(goalProgress * 100).toInt()}%（$cumFocusMins / ${weeklyGoalMins}分）", style = MaterialTheme.typography.labelSmall, color = glass.fogBlue)
+                        }
+                        SakugaStormProgress(progress = goalProgress)
+                        SakugaDragTrailSlider(
+                            value = weeklyGoalMins.toFloat(),
+                            onValueChange = { weeklyGoalMins = it.toInt().coerceIn(30, 300) },
+                            valueRange = 30f..300f,
+                            step = 15f,
+                            unitSuffix = "分",
+                            enabled = true
+                        )
+                    }
                 }
 
                 // Overtime conflict warning banner
@@ -425,7 +480,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                                         textDecoration = if (stDone) TextDecoration.LineThrough else null,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text("${st.optInt("minutes", 15)}m", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
+                                    Text("${st.optInt("minutes", 15)} 分钟", style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
                                 }
                             }
                         }
@@ -449,7 +504,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                         onClick = { vm.completeFocus(markTaskDone = focus.taskId != null) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (focus.taskId != null) "✓ 完成任务并记录耗时" else "✓ 保存专注记录")
+                        Text(if (focus.taskId != null) "完成任务并记录" else "保存专注记录")
                     }
                 }
             }
@@ -515,12 +570,7 @@ fun ScheduleImportDialog(vm: PilotViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("拍课表 / 会议表批量导入", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-                        Text(
-                            "上传课表截图或粘贴每周固定时间，自动 OCR 识图并按当前周（${vm.weekStart} 起）映射为固定日程。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = glass.mutedInk
-                        )
+                        Text("导入课表 / 固定日程", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
                     }
                     TextButton(onClick = { vm.closeScheduleImportDialog() }, enabled = !vm.busy) {
                         Text("关闭", color = glass.mutedInk)
@@ -550,7 +600,7 @@ fun ScheduleImportDialog(vm: PilotViewModel) {
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(vm.scheduleImportImageLabel ?: "已选课表截图", style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
-                                Text("将调用本地中文 OCR + AI 解析所有时段", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
+                                Text("提交后会自动识别课表时段", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
                             }
                             TextButton(onClick = { vm.clearScheduleImportImage() }, enabled = !vm.busy) {
                                 Text("移除", color = MaterialTheme.colorScheme.error)
@@ -562,8 +612,8 @@ fun ScheduleImportDialog(vm: PilotViewModel) {
                 OutlinedTextField(
                     value = vm.scheduleImportText,
                     onValueChange = vm::updateScheduleImportText,
-                    label = { Text("课表 / 固定日程文字（可选，支持与截图同时提供）") },
-                    placeholder = { Text("例如：周一 08:00-09:40 高等数学 教三201") },
+                    label = { Text("或粘贴课表 / 固定日程文字") },
+                    placeholder = { Text("输入课表文字") },
                     minLines = 3,
                     enabled = !vm.busy,
                     shape = RoundedCornerShape(16.dp),
@@ -649,7 +699,7 @@ fun ScheduleImportDialog(vm: PilotViewModel) {
                             enabled = !vm.busy && chosen.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("一键批量导入 ${chosen.size} 条固定日程")
+                            Text("批量导入 ${chosen.size} 条日程")
                         }
                     }
                 }

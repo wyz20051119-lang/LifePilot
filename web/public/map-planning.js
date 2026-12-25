@@ -10,10 +10,10 @@ const MODE_STORAGE_KEY = 'lifepilot.map.travelMode';
 const USER_LOC_STORAGE_KEY = 'lifepilot.map.userLocation';
 
 const MODE_META = {
-  walking: { label: '步行', color: '#496481' },
-  riding: { label: '骑行', color: '#0f766e' },
-  transit: { label: '公交地铁', color: '#4f46e5' },
-  driving: { label: '驾车', color: '#c2410c' }
+  walking: { label: '步行', icon: 'walk', color: '#ff5fa8' },
+  riding: { label: '骑行', icon: 'bike', color: '#0f766e' },
+  transit: { label: '公交', icon: 'bus', color: '#5c52d6' },
+  driving: { label: '驾车', icon: 'car', color: '#c2410c' }
 };
 
 let sdkPromise = null;
@@ -37,15 +37,53 @@ const AMAP_PLUGINS = [
 
 const AMAP_ALL_POI_TYPES = '050000|060000|070000|080000|090000|100000|110000|120000|130000|140000|150000|160000|170000|180000|190000|200000';
 
+const MAP_SVG_PATHS = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  pin: '<path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10Z"/><circle cx="12" cy="11" r="2.2"/>',
+  crosshair: '<circle cx="12" cy="12" r="5.5"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5"/>',
+  satellite: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14l5-4 4 3 4-4 5 5"/>',
+  traffic: '<rect x="8" y="3" width="8" height="18" rx="3"/><circle cx="12" cy="8" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="16" r="1.3"/>',
+  cube: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>',
+  ruler: '<path d="M4 16 16 4l4 4L8 20l-4-4Z"/><path d="m11 9 2 2M8 12l2 2M14 6l2 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 9 3.5 3.5 0 0 0 7 18Z"/>',
+  rain: '<path d="M7 15h10a3.5 3.5 0 0 0 .6-6.9A5 5 0 0 0 7.6 7 3.2 3.2 0 0 0 7 15Z"/><path d="M9 18l-1 3M13 18l-1 3M17 18l-1 3"/>',
+  snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  food: '<path d="M6 3v7a2.5 2.5 0 0 0 5 0V3M8.5 3v18M17 3v18M17 3c2 1.2 2.5 3.5 2.5 6H17"/>',
+  parcel: '<path d="M12 3 4 7.2v9.6L12 21l8-4.2V7.2L12 3Z"/><path d="M4 7.2 12 11.5l8-4.3M12 11.5V21M8 5.1l8 4.2"/>',
+  cart: '<path d="M4 5h2.2l1.6 9.5a1.5 1.5 0 0 0 1.5 1.2h7.4a1.5 1.5 0 0 0 1.4-1.1L20 8H7"/><circle cx="10" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>',
+  coffee: '<path d="M5 8h11v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V8Z"/><path d="M16 9.5h2a2.5 2.5 0 0 1 0 5h-2M8 4v1.5M12 4v1.5"/>',
+  screen: '<rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
+  book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22V5.5Z"/>',
+  med: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/>',
+  bus: '<rect x="5" y="4" width="14" height="13" rx="3"/><path d="M5 11h14M8 17v2.5M16 17v2.5"/><circle cx="8.5" cy="14" r="1"/><circle cx="15.5" cy="14" r="1"/>',
+  walk: '<circle cx="13" cy="5" r="1.8"/><path d="M9.5 19.5 11.5 14l-2-2.2 2.5-3.3 2.5 2 2.8.8M11.5 14l3.5 2 1 3.5"/>',
+  bike: '<circle cx="6.5" cy="16.5" r="3.2"/><circle cx="17.5" cy="16.5" r="3.2"/><path d="M6.5 16.5 10.5 9.5h4l3 7M10.5 9.5 8.5 6.5H7M14.5 9.5l-2.5 7"/>',
+  car: '<path d="M4.5 13 6.5 7.5A2 2 0 0 1 8.4 6h7.2a2 2 0 0 1 1.9 1.5L19.5 13v5h-2v-1.5h-11V18h-2v-5Z"/><circle cx="7.8" cy="14" r="1.1"/><circle cx="16.2" cy="14" r="1.1"/>',
+  route: '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/><path d="M9 6.5h4.5a3 3 0 0 1 0 6h-3a3 3 0 0 0 0 6H15"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  task: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12 2.5 2.5 4.8-5"/>',
+  map: '<path d="M3.5 6.5 9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5L3.5 20V6.5Z"/><path d="M9 4v13.5M15 6.5V20"/>'
+};
+
+function mapSvg(name, size = 15) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MAP_SVG_PATHS[name] || MAP_SVG_PATHS.pin}</svg>`;
+}
+
+function mapBadge(name, tone = 'lavender', size = 14) {
+  return `<span class="map-sakuga-ico tone-${tone}" aria-hidden="true">${mapSvg(name, size)}</span>`;
+}
+
 const NEARBY_CATEGORIES = [
-  { label: '🍜 美食', query: '美食' },
-  { label: '📦 快递', query: '菜鸟驿站' },
-  { label: '🛒 超市', query: '超市' },
-  { label: '☕ 奶茶咖啡', query: '咖啡 奶茶' },
-  { label: '🎮 电竞网咖', query: '电竞 网咖' },
-  { label: '📚 图书馆', query: '图书馆' },
-  { label: '🏥 药店医院', query: '药店 医院' },
-  { label: '🚌 公交地铁', query: '公交站 地铁站' }
+  { label: '美食', query: '美食', icon: 'food', tone: 'peach' },
+  { label: '快递', query: '菜鸟驿站', icon: 'parcel', tone: 'yellow' },
+  { label: '超市', query: '超市', icon: 'cart', tone: 'mint' },
+  { label: '咖啡', query: '咖啡 奶茶', icon: 'coffee', tone: 'pink' },
+  { label: '网咖', query: '电竞 网咖', icon: 'screen', tone: 'lavender' },
+  { label: '图书馆', query: '图书馆', icon: 'book', tone: 'sky' },
+  { label: '药店', query: '药店 医院', icon: 'med', tone: 'pink' },
+  { label: '公交地铁', query: '公交站 地铁站', icon: 'bus', tone: 'sky' }
 ];
 
 let lastCspViolation = '';
@@ -78,12 +116,12 @@ function loadAMapSdk(key, securityJsCode) {
         finish(true, window.AMap);
         return;
       }
-      finish(false, new Error('高德地图 SDK 加载超时，请检查网络连接或点击重试。'));
+      finish(false, new Error('地图加载超时了，检查下网络再重试。'));
     }, 15000);
 
     const loadPluginsSafe = () => {
       if (!window.AMap) {
-        finish(false, new Error('高德地图脚本已加载但未初始化 AMap 对象，请检查 Key 是否为 Web 端 (JS API)。'));
+        finish(false, new Error('地图没初始化成功，确认下 Key 是不是选的 Web 端 (JS API)。'));
         return;
       }
       if (typeof window.AMap.plugin !== 'function') {
@@ -115,8 +153,8 @@ function loadAMapSdk(key, securityJsCode) {
           return;
         }
         const hint = lastCspViolation
-          ? `浏览器安全策略拦截（${lastCspViolation}），请按 Ctrl+F5 强刷页面。`
-          : '无法加载高德地图脚本（https://webapi.amap.com），可能是当前内嵌浏览器或代理限制，请点下方重试或用系统 Chrome/Edge 打开 http://127.0.0.1:8000/?page=map。';
+          ? `页面策略拦住了地图脚本（${lastCspViolation}），按 Ctrl+F5 强刷一下。`
+          : '地图脚本没加载出来，可以点下方重试，或用 Chrome / Edge 打开 http://127.0.0.1:8000/?page=map。';
         finish(false, new Error(hint));
       };
       document.head.appendChild(script);
@@ -415,7 +453,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         : '可直接拖动蓝点精准微调';
       if (!infoWindow) infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -18) });
       infoWindow.setContent(`<div style="min-width:200px;line-height:1.5;font-family:system-ui,sans-serif;color:#101216;padding:4px 2px;">
-        <div style="font-weight:700;font-size:13px;color:#1d4ed8;">📍 ${esc(loc.label || '当前位置')}</div>
+        <div style="font-weight:700;font-size:13px;color:#1d4ed8;">${esc(loc.label || '当前位置')}</div>
         <div style="font-size:11.5px;color:${Number.isFinite(loc.accuracy) && loc.accuracy <= 10 ? '#0f766e' : '#b45309'};">${esc(accTxt)}</div>
         <div style="font-size:11px;color:#737e8f;">${loc.lng.toFixed(6)}, ${loc.lat.toFixed(6)}</div>
       </div>`);
@@ -564,13 +602,13 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         if (!silent && setNotice) {
           const acc = Math.round(hit.accuracy || 0);
           setNotice(acc && acc > 15
-            ? `已定位（当前设备硬件精度约 ±${acc}m，电脑无 GPS 时可直接按住蓝色圆点拖动到精确位置）`
-            : `已高精度定位（精度 ±${acc || 5}m）：${hit.label}`);
+            ? `已定位（偏差约 ±${acc}m，不准的话可以直接拖蓝点微调）`
+            : `已定位到：${hit.label}`);
         }
         return hit;
       }
       if (!silent && setNotice) {
-        setNotice('浏览器未获取到定位权限，可点击「📌 地图点选起点」或搜索校内建筑手动校准当前位置。');
+        setNotice('未获取定位，可点图设起点或搜索地点。');
       }
       return null;
     } finally {
@@ -582,12 +620,12 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
   function togglePickOrigin() {
     mapState.pickOriginMode = !mapState.pickOriginMode;
     if (mapState.pickOriginMode && setNotice) {
-      setNotice('请在地图上任意点击一个位置，即可将其设为您的当前位置 / 路线起点。');
+      setNotice('点击地图任意位置设为起点。');
     }
     const btn = document.querySelector('[data-action="map-pick-origin"]');
     if (btn) {
       btn.classList.toggle('is-active', mapState.pickOriginMode);
-      btn.textContent = mapState.pickOriginMode ? '取消点选起点' : '📌 地图点选起点';
+      btn.textContent = mapState.pickOriginMode ? '取消点选' : '点图设起点';
     }
     const stage = document.querySelector('#amap-stage');
     if (stage) stage.classList.toggle('is-picking-origin', mapState.pickOriginMode);
@@ -621,11 +659,11 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       .map(s => ({ stop: s, coord: mapState.resolved.get(s.task_id) }))
       .filter(item => item.coord && !item.coord.error);
     if (ready.length < 2) {
-      if (setNotice) setNotice('请至少勾选 2 个已成功定位的任务后再进行自动最优路线规划。');
+      if (setNotice) setNotice('至少勾选 2 个已定位的任务才能排路线。');
       return;
     }
     mapState.optimizing = true;
-    mapState.statusText = `正在计算 ${ready.length} 个任务的最高效率路线…`;
+    mapState.statusText = `正在给 ${ready.length} 个任务排最顺路的走法…`;
     updateSidebarDom();
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
@@ -650,7 +688,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       const res = await api('/map/optimize-route', 'POST', payload);
       mapState.optimizedOrder = res.ordered_task_ids || null;
       mapState.optimizedResult = res;
-      if (setNotice) setNotice(res.summary || '已完成多任务最优路线规划！');
+      if (setNotice) setNotice(res.summary || '路线排好了。');
       await mountAndPlot();
     } catch (err) {
       if (setNotice) setNotice(err.message || '多任务路线优化失败');
@@ -682,7 +720,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       });
       if (loadPlans) await loadPlans();
       await loadDay(state.mapDay);
-      if (setNotice) setNotice(`已将最优顺路顺序（${res.count} 项任务）一键同步到今日计划！`);
+      if (setNotice) setNotice(`已把这 ${res.count} 个任务的顺路顺序同步到今日计划。`);
       if (render) render();
     } catch (err) {
       if (setNotice) setNotice(err.message || '同步到今日计划失败');
@@ -1226,9 +1264,15 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     host.hidden = false;
     const imp = w.impact;
     const isAdverse = Boolean(imp?.is_adverse);
-    const iconStr = /雨/.test(w.weather) ? '🌧️' : /雪/.test(w.weather) ? '❄️' : /阴|云/.test(w.weather) ? '⛅' : '☀️';
+    const weatherIcon = /雨/.test(w.weather)
+      ? mapBadge('rain', 'sky', 13)
+      : /雪/.test(w.weather)
+        ? mapBadge('snow', 'lavender', 13)
+        : /阴|云/.test(w.weather)
+          ? mapBadge('cloud', 'mint', 13)
+          : mapBadge('sun', 'yellow', 13);
     host.className = `map-weather-pill ${isAdverse ? 'is-adverse' : ''}`;
-    host.innerHTML = `<span>${iconStr} ${esc(w.city)} ${esc(w.weather)} ${w.temperature ? `${esc(w.temperature)}°C` : ''}</span>${isAdverse && imp?.affected_count ? `<button type="button" class="map-weather-act" data-weather-replan="1">⚡ ${imp.affected_count}项室外受影响 · 一键重排</button>` : ''}`;
+    host.innerHTML = `<span class="map-weather-inline">${weatherIcon} ${esc(w.city)} ${esc(w.weather)} ${w.temperature ? `${esc(w.temperature)}°C` : ''}</span>${isAdverse && imp?.affected_count ? `<button type="button" class="map-weather-act" data-weather-replan="1">${imp.affected_count}项室外受影响 · 重排</button>` : ''}`;
   }
 
   async function refreshWeather(AMap) {
@@ -1245,10 +1289,10 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       weather.getLive(city, async (err, data) => {
         if (err || !data?.weather) return;
         const info = {
-          city: data.city || city,
-          weather: data.weather,
-          temperature: data.temperature != null ? String(data.temperature) : '',
-          windpower: data.windPower || '',
+          city: String(data.city || city),
+          weather: String(data.weather),
+          temperature: data.temperature != null ? String(data.temperature) : null,
+          windpower: data.windPower != null ? String(data.windPower) : null,
           impact: null
         };
         try {
@@ -1313,7 +1357,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     mapState.rulerOn = !mapState.rulerOn;
     if (mapState.rulerOn) {
       rangingTool.turnOn();
-      if (setNotice) setNotice('已开启测距：在地图上依次点击测距，双击结束。');
+      if (setNotice) setNotice('测距已开：在地图上点两点量距离，双击结束。');
     } else {
       rangingTool.turnOff();
     }
@@ -1341,15 +1385,15 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     host.hidden = false;
     const stepsHtml = (nav.steps || []).length
       ? `<ol class="amap-nav-steps">${nav.steps.map(s => `<li><span>${esc(s.instruction)}</span>${s.distance ? `<small>${esc(formatDistance(s.distance))}</small>` : ''}</li>`).join('')}</ol>`
-      : '<p class="amap-nav-empty">已为您在地图标出推荐路线，可点击右侧唤起高德实时语音导航。</p>';
+      : '<p class="amap-nav-empty">已在地图标出推荐路线。</p>';
     host.innerHTML = `<div class="amap-nav-head">
       <div class="amap-nav-title">
-        <strong>🧭 去「${esc(nav.dest.name)}」</strong>
+        <strong>去「${esc(nav.dest.name)}」</strong>
         <span>${MODE_META[nav.mode]?.label || '步行'} · ${esc(formatDistance(nav.distance))} · ${esc(formatDuration(nav.duration))}</span>
       </div>
       <div class="amap-nav-acts">
-        <a class="button map-mini-btn" href="${esc(nav.uri)}" target="_blank" rel="noopener noreferrer">📱 唤起高德导航</a>
-        <button type="button" class="icon-button" data-amap-nav-close="1" aria-label="关闭导航">✕</button>
+        <a class="button map-mini-btn" href="${esc(nav.uri)}" target="_blank" rel="noopener noreferrer">高德导航</a>
+        <button type="button" class="icon-button" data-amap-nav-close="1" aria-label="关闭导航">${mapSvg('close', 14)}</button>
       </div>
     </div>${stepsHtml}`;
   }
@@ -1420,9 +1464,9 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       <div style="font-size:11.5px;color:#0f766e;margin-bottom:2px;">${esc(poi.category || '高德精选点位')}${esc(distStr)}</div>
       <div style="font-size:12px;color:#525c6b;margin-bottom:8px;">${esc(poi.address || '')}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="button map-mini-btn" data-search-pin-go="1">🧭 到这里去</button>
-        <button type="button" class="button secondary map-mini-btn" data-search-pin-origin="1">📍 设为起点</button>
-        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">📱 高德导航</a>
+        <button type="button" class="button map-mini-btn" data-search-pin-go="1">到这里去</button>
+        <button type="button" class="button secondary map-mini-btn" data-search-pin-origin="1">设为起点</button>
+        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">高德导航</a>
       </div>
     </div>`);
     infoWindow.open(mapInstance, pos);
@@ -1467,7 +1511,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
     mapInstance.setFitView(nearbyMarkers, false, [70, 70, 90, 70]);
     openPoiActionInfoWindow(valid[0]);
-    mapState.statusText = `周边找到 ${valid.length} 个「${label || query}」（点击任意气泡可一键导航或设为起点）`;
+    mapState.statusText = `附近找到 ${valid.length} 个「${label || query}」，点标点可直接导航或设为起点。`;
     updateSidebarDom();
   }
 
@@ -1487,8 +1531,8 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       ${coord.address && coord.address !== stop.location ? `<div style="font-size:11px;color:#737e8f;margin-bottom:6px;">定位：${esc(coord.address)}</div>` : ''}
       ${stop.venue_hours ? `<div style="font-size:11px;color:#0f766e;margin-bottom:6px;">开放时段：${esc(stop.venue_hours)}</div>` : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-        <button type="button" class="button map-mini-btn" data-search-pin-go="1">🧭 路线指引</button>
-        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">📱 唤起高德导航</a>
+        <button type="button" class="button map-mini-btn" data-search-pin-go="1">路线指引</button>
+        <a class="button secondary map-mini-btn" href="${esc(navUri)}" target="_blank" rel="noopener noreferrer">高德导航</a>
       </div>
     </div>`;
     if (!infoWindow) {
@@ -1503,10 +1547,12 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
   function refineBoxMarkup() {
     const selected = activeStops().find(s => s.task_id === mapState.selectedTaskId);
     if (!selected) return '';
+    const coord = mapState.resolved.get(selected.task_id);
+    if (selected.location && coord && !coord.error) return '';
     return `<div class="map-refine-box">
-      <label for="map-stop-refine">精准校准「${esc(selected.title)}」的地点（输入关键词选择精确位置）</label>
+      <label for="map-stop-refine">校准「${esc(selected.title)}」位置</label>
       <div class="map-refine-row">
-        <input type="text" id="map-stop-refine" class="field-input" data-task-id="${esc(selected.task_id)}" value="${esc(selected.location || '')}" placeholder="输入楼栋/地点名（如：16号楼、图书馆）" autocomplete="off">
+        <input type="text" id="map-stop-refine" class="field-input" data-task-id="${esc(selected.task_id)}" value="${esc(selected.location || '')}" placeholder="输入楼栋/地点名" autocomplete="off">
       </div>
     </div>`;
   }
@@ -1515,13 +1561,12 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     const loc = mapState.userLocation;
     return `<div class="map-origin-box">
       <div class="map-origin-head">
-        <span class="map-origin-title"><span class="map-origin-dot-sm"></span>${loc ? esc(loc.label || '当前位置') : '当前位置未定位'}</span>
+        <span class="map-origin-title"><span class="map-origin-dot-sm"></span>${loc ? esc(loc.label || '当前位置') : '未设起点'}</span>
         <div class="map-origin-btns">
-          <button type="button" class="button secondary map-mini-btn" data-action="map-locate-me" ${mapState.locating ? 'disabled' : ''}>${mapState.locating ? '定位中…' : '📍 定位'}</button>
-          <button type="button" class="button secondary map-mini-btn ${mapState.pickOriginMode ? 'is-active' : ''}" data-action="map-pick-origin">${mapState.pickOriginMode ? '取消点选' : '📌 点图设起点'}</button>
+          <button type="button" class="button secondary map-mini-btn ${mapState.pickOriginMode ? 'is-active' : ''}" data-action="map-pick-origin">${mapSvg('pin', 13)}${mapState.pickOriginMode ? '取消点选' : '点图设起点'}</button>
         </div>
       </div>
-      <input type="text" id="map-origin-search" class="field-input map-origin-input" placeholder="输入当前所在楼栋/地点校准起点（如：16号楼）" autocomplete="off">
+      <input type="text" id="map-origin-search" class="field-input map-origin-input" placeholder="输入起点位置" autocomplete="off">
     </div>`;
   }
 
@@ -1531,13 +1576,12 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     const opt = mapState.optimizedResult;
     return `<div class="map-opt-bar">
       <div class="map-opt-actions">
-        <button type="button" class="button map-opt-btn" data-action="map-optimize-route" ${mapState.optimizing || checkedCount < 2 ? 'disabled' : ''}>${mapState.optimizing ? '正在计算最优路线…' : `⚡ 自动规划最优路线 (${checkedCount} 项)`}</button>
-        <button type="button" class="button secondary map-mini-btn" data-action="map-select-all">全选</button>
+        <button type="button" class="button map-opt-btn" data-action="map-optimize-route" ${mapState.optimizing || checkedCount < 2 ? 'disabled' : ''}>${mapSvg('route', 15)}${mapState.optimizing ? '计算中…' : `规划最优路线 (${checkedCount})`}</button>
       </div>
       ${opt ? `<div class="map-opt-result">
         <p>${esc(opt.summary)}</p>
         <div class="map-opt-result-btns">
-          <button type="button" class="button map-mini-btn" data-action="map-apply-plan" ${mapState.applyingPlan ? 'disabled' : ''}>${mapState.applyingPlan ? '同步中…' : '✓ 一键同步到今日计划'}</button>
+          <button type="button" class="button map-mini-btn" data-action="map-apply-plan" ${mapState.applyingPlan ? 'disabled' : ''}>${mapState.applyingPlan ? '同步中…' : '同步到今日计划'}</button>
           <button type="button" class="button secondary map-mini-btn" data-action="map-reset-order">还原顺序</button>
         </div>
       </div>` : ''}
@@ -1606,7 +1650,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       const overlay = document.querySelector('#map-fallback-overlay');
       if (overlay) {
         overlay.hidden = false;
-        overlay.innerHTML = `<h3>高德地图加载受阻</h3><p>${esc(err.message)}</p><button type="button" class="button secondary" data-action="map-retry-load">🔄 重新加载地图</button>`;
+        overlay.innerHTML = `<h3>地图加载失败</h3><p>${esc(err.message)}</p><button type="button" class="button secondary" data-action="map-retry-load">重新加载</button>`;
       }
       return;
     }
@@ -1630,26 +1674,24 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       nearbyMarkers = [];
       navPolyline = null;
       mapContainerEl = container;
-      mapInstance = new AMap.Map(container, {
-        zoom: 15,
+      const { center: initCenter } = getEffectiveCenter();
+      const mapOpts = {
+        zoom: 16,
+        center: (initCenter && Number.isFinite(initCenter.lng) && Number.isFinite(initCenter.lat))
+          ? [Number(initCenter.lng), Number(initCenter.lat)]
+          : [120.1778, 35.9426],
         viewMode: '3D',
         pitch: mapState.view3D ? 50 : 0,
         resizeEnable: true,
         showLabel: true,
         showBuildingBlock: true,
         features: ['bg', 'road', 'building', 'point']
-      });
+      };
+      mapInstance = new AMap.Map(container, mapOpts);
       if (AMap.Scale) mapInstance.addControl(new AMap.Scale());
       if (AMap.ToolBar) mapInstance.addControl(new AMap.ToolBar({ position: 'RB' }));
       applyMapLayers();
       refreshWeather(AMap);
-      const { center: initCenter } = getEffectiveCenter();
-      if (initCenter && Number.isFinite(initCenter.lng) && Number.isFinite(initCenter.lat)) {
-        mapInstance.setZoomAndCenter(15, [Number(initCenter.lng), Number(initCenter.lat)]);
-      } else {
-        const initCity = (mapState.cityScope || mapState.config.default_city || '').trim();
-        if (initCity && isValidCityParam(initCity)) mapInstance.setCity(initCity);
-      }
       mapInstance.on('click', event => {
         if (!mapState.pickOriginMode || !event?.lnglat) return;
         const lng = event.lnglat.getLng();
@@ -1663,7 +1705,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         mapState.pickOriginMode = false;
         const stage = document.querySelector('#amap-stage');
         if (stage) stage.classList.remove('is-picking-origin');
-        if (setNotice) setNotice('已将地图点击位置设为当前起点！');
+        if (setNotice) setNotice('已把这里设为起点。');
         mountAndPlot();
       });
     }
@@ -1730,14 +1772,15 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         mapState.resolved.set(stop.task_id, { ...coord, query: expectedQuery });
         resolvedStops.push({ stop, index: i + 1, coord, checked: isStopChecked(stop.task_id) });
       } else {
-        mapState.resolved.set(stop.task_id, { error: '未能在高德地图找到该地点，请在左侧补充城市或学校名' });
+        mapState.resolved.set(stop.task_id, { error: '地图上没找到这个地方，写具体一点或改下左侧范围试试' });
       }
     }
 
-    if (seq !== renderSeq) return;
+    if (seq !== renderSeq || !mapInstance) return;
 
     const fitOverlays = [];
     resolvedStops.forEach(({ stop, index, coord, checked }) => {
+      if (!mapInstance) return;
       const selected = stop.task_id === mapState.selectedTaskId;
       const marker = new AMap.Marker({
         position: [coord.lng, coord.lat],
@@ -1769,7 +1812,8 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     }
 
     if (fitOverlays.length === 1) {
-      mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition());
+      mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition(), true);
+      if (typeof mapInstance.panBy === 'function') mapInstance.panBy(0, 48, 0);
     } else if (fitOverlays.length > 1) {
       mapInstance.setFitView(fitOverlays, false, [56, 56, 56, 56]);
     }
@@ -1786,7 +1830,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       if (mapState.userLocation && routeNodes.length >= 1) {
         const first = routeNodes[0];
         const leg = await planLegWithAMap(AMap, mapState.userLocation, first.coord, mode);
-        if (seq !== renderSeq) return;
+        if (seq !== renderSeq || !mapInstance) return;
         mapState.legs.push({
           fromId: '__origin__',
           toId: first.stop.task_id,
@@ -1821,7 +1865,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         const leg = sameZone
           ? { distance: 0, duration: 0, path: [[from.coord.lng, from.coord.lat], [to.coord.lng, to.coord.lat]], sameZone: true, fallback: false }
           : await planLegWithAMap(AMap, from.coord, to.coord, mode);
-        if (seq !== renderSeq) return;
+        if (seq !== renderSeq || !mapInstance) return;
         mapState.legs.push({
           fromId: from.stop.task_id,
           toId: to.stop.task_id,
@@ -1848,7 +1892,8 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         }
       }
       if (fitOverlays.length === 1) {
-        mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition());
+        mapInstance.setZoomAndCenter(16, fitOverlays[0].getPosition(), true);
+        if (typeof mapInstance.panBy === 'function') mapInstance.panBy(0, 62, 0);
       } else if (fitOverlays.length > 1) {
         mapInstance.setFitView(fitOverlays, false, [56, 56, 56, 56]);
       }
@@ -1881,14 +1926,14 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
   function stopsListMarkup() {
     const stops = activeStops();
     if (!stops.length) {
-      return `<p class="plan-hint">这一天还没有带地点的排程或任务。你可以先为任务填写「地点」，或切换日期查看。</p>`;
+      return `<p class="plan-hint">当日暂无带地点的任务。</p>`;
     }
     const legByFrom = new Map(mapState.legs.map(leg => [leg.fromId, leg]));
     const originLeg = legByFrom.get('__origin__');
     const optByTask = new Map((mapState.optimizedResult?.stops || []).map(s => [s.task_id, s]));
     const fmtClock = iso => iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
 
-    return `${originLeg ? `<div class="map-leg-connector is-origin"><strong>📍 从当前位置出发</strong><span>${MODE_META[originLeg.mode]?.label || '步行'}</span><strong>${formatDistance(originLeg.distance)}</strong><span>· ${formatDuration(originLeg.duration)}${originLeg.fallback ? '（直线估算）' : ''}</span></div>` : ''}<ol class="map-stops-list">${stops.map((stop, idx) => {
+    return `${originLeg ? `<div class="map-leg-connector is-origin"><strong>从当前位置出发</strong><span>${MODE_META[originLeg.mode]?.label || '步行'}</span><strong>${formatDistance(originLeg.distance)}</strong><span>· ${formatDuration(originLeg.duration)}${originLeg.fallback ? '（估算）' : ''}</span></div>` : ''}<ol class="map-stops-list">${stops.map((stop, idx) => {
       const coord = mapState.resolved.get(stop.task_id);
       const unresolved = !stop.location || Boolean(coord?.error);
       const selected = stop.task_id === mapState.selectedTaskId;
@@ -1920,7 +1965,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     const hasPlannedForDay = Boolean((mapState.dayData?.stops || []).length);
     const configured = mapState.config ? mapState.config.configured : true;
 
-    return `${heading('地图规划', '实时显示当前位置，结合截止时间与顺路距离自动规划多任务最高效率路线。')}
+    return `${heading('地图规划', '')}
       <div class="map-planning-layout">
         <section class="panel map-sidebar" aria-label="路线与点位控制">
           <div class="map-controls-row">
@@ -1932,53 +1977,51 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             <button type="button" class="text-button" data-action="map-today" ${disabled()}>回到今天</button>
           </div>
           <div class="map-mode-switch" role="group" aria-label="选择出行方式">
-            ${Object.entries(MODE_META).map(([key, meta]) => `<button type="button" class="map-mode-btn ${mapState.mode === key ? 'is-active' : ''}" data-action="map-mode" data-mode="${key}" aria-pressed="${mapState.mode === key}">${meta.label}</button>`).join('')}
+            ${Object.entries(MODE_META).map(([key, meta]) => `<button type="button" class="map-mode-btn ${mapState.mode === key ? 'is-active' : ''}" data-action="map-mode" data-mode="${key}" aria-pressed="${mapState.mode === key}">${mapSvg(meta.icon, 14)}<span>${meta.label}</span></button>`).join('')}
           </div>
           <div id="map-origin-host">${originBoxMarkup()}</div>
           <form id="map-scope-form" class="map-scope-bar" autocomplete="off">
-            <input type="text" id="map-city-scope" class="field-input" value="${esc(mapState.cityScope)}" placeholder="输入学校/城市并点选（如：中国石油大学(华东)）" aria-label="检索城市或校园范围">
-            <button type="submit" class="button secondary">锁定范围</button>
+            <input type="text" id="map-city-scope" class="field-input" value="${esc(mapState.cityScope)}" placeholder="校园或城市范围（回车切换）" aria-label="检索城市或校园范围">
           </form>
           <div id="map-opt-host">${optimizerBoxMarkup()}</div>
           <div id="map-refine-host">${refineBoxMarkup()}</div>
           <div id="map-summary-host" class="map-summary-strip">${summaryMarkup()}</div>
-          ${!hasPlannedForDay && extras.length ? '<p class="plan-hint">当日暂无已确认排程，已自动展示所有带地点的未完成任务以便预览路线。</p>' : ''}
           <div id="map-stops-host">${stopsListMarkup()}</div>
-          ${hasPlannedForDay && extras.length ? `<label class="preference-row"><span>同时纳入其他带地点的待办（${extras.length} 项）</span><input type="checkbox" id="map-include-backlog" ${mapState.includeBacklog ? 'checked' : ''}></label>` : ''}
+          ${hasPlannedForDay && extras.length ? `<label class="preference-row"><span>纳入其他待办（${extras.length} 项）</span><input type="checkbox" id="map-include-backlog" ${mapState.includeBacklog ? 'checked' : ''}></label>` : ''}
         </section>
-        <section class="panel map-canvas-panel" aria-label="高德地图视图">
+        <section class="panel map-canvas-panel" aria-label="地图视图">
           <div class="map-canvas-toolbar">
-            <span id="map-canvas-status" class="map-canvas-status">${esc(mapState.statusText)}</span>
             <span id="map-weather-pill" class="map-weather-pill" hidden></span>
             <div class="map-canvas-actions">
-              <button type="button" class="button secondary" data-action="map-locate-me">📍 我的定位</button>
-              <button type="button" class="button secondary" data-action="map-fit-all">适配全览</button>
-              <button type="button" class="button secondary" data-action="map-open-selected-task">查看选中任务</button>
+              <button type="button" class="button secondary" data-action="map-locate-me">${mapSvg('crosshair', 14)}定位</button>
+              <button type="button" class="button secondary" data-action="map-fit-all">${mapSvg('expand', 14)}全览</button>
+              <button type="button" class="button secondary" data-action="map-open-selected-task">${mapSvg('task', 14)}查看任务</button>
             </div>
           </div>
           <div class="map-stage-wrap">
             <div class="amap-floating-top">
-              <div class="amap-floating-search" role="search" aria-label="高德地图搜地点">
-                <span class="amap-floating-search-ico" aria-hidden="true">🔍</span>
-                <input type="text" id="map-canvas-search" class="amap-floating-search-input" placeholder="像高德地图一样搜地点、楼栋、周边…" autocomplete="off">
+              <div class="amap-floating-search" role="search" aria-label="搜索地点">
+                ${mapBadge('search', 'sky', 14)}
+                <input type="text" id="map-canvas-search" class="amap-floating-search-input" placeholder="搜索地点或楼栋" autocomplete="off">
               </div>
-              <div class="amap-nearby-bar" role="group" aria-label="搜周边快捷分类">
-                ${NEARBY_CATEGORIES.map(c => `<button type="button" class="amap-nearby-chip ${mapState.activeNearbyCat === c.query ? 'is-active' : ''}" data-amap-nearby="${esc(c.query)}" data-amap-label="${esc(c.label)}">${esc(c.label)}</button>`).join('')}
-                <button type="button" class="amap-nearby-chip clear" data-amap-nearby="" data-amap-label="">✕ 清除</button>
+              <div class="amap-nearby-bar" role="group" aria-label="周边分类">
+                ${NEARBY_CATEGORIES.map(c => `<button type="button" class="amap-nearby-chip ${mapState.activeNearbyCat === c.query ? 'is-active' : ''}" data-amap-nearby="${esc(c.query)}" data-amap-label="${esc(c.label)}">${mapBadge(c.icon, c.tone, 12)}<span>${esc(c.label)}</span></button>`).join('')}
+                <button type="button" class="amap-nearby-chip clear" data-amap-nearby="" data-amap-label="">${mapSvg('close', 12)}<span>清除</span></button>
               </div>
             </div>
-            <div class="amap-mobile-tools" role="group" aria-label="高德地图图层与工具">
-              <button type="button" class="amap-tool-btn ${mapState.satelliteOn ? 'is-active' : ''}" data-amap-tool="satellite" title="切换卫星影像"><span>🛰️</span><small>卫星</small></button>
-              <button type="button" class="amap-tool-btn ${mapState.trafficOn ? 'is-active' : ''}" data-amap-tool="traffic" title="实时路况拥堵"><span>🚦</span><small>路况</small></button>
-              <button type="button" class="amap-tool-btn ${mapState.view3D ? 'is-active' : ''}" data-amap-tool="3d" title="切换 3D 建筑视角"><span>🧊</span><small>3D</small></button>
-              <button type="button" class="amap-tool-btn ${mapState.rulerOn ? 'is-active' : ''}" data-amap-tool="ruler" title="地图测距尺"><span>📏</span><small>测距</small></button>
-              <button type="button" class="amap-tool-btn" data-action="map-locate-me" title="回到当前位置"><span>🎯</span><small>定位</small></button>
+            <div class="amap-mobile-tools" role="group" aria-label="地图工具">
+              <button type="button" class="amap-tool-btn ${mapState.satelliteOn ? 'is-active' : ''}" data-amap-tool="satellite" title="卫星影像">${mapBadge('satellite', 'sky', 15)}<small>卫星</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.trafficOn ? 'is-active' : ''}" data-amap-tool="traffic" title="实时路况">${mapBadge('traffic', 'yellow', 15)}<small>路况</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.view3D ? 'is-active' : ''}" data-amap-tool="3d" title="3D 视角">${mapBadge('cube', 'lavender', 15)}<small>3D</small></button>
+              <button type="button" class="amap-tool-btn ${mapState.rulerOn ? 'is-active' : ''}" data-amap-tool="ruler" title="测距">${mapBadge('ruler', 'mint', 15)}<small>测距</small></button>
+              <button type="button" class="amap-tool-btn" data-action="map-locate-me" title="回到当前位置">${mapBadge('crosshair', 'pink', 15)}<small>定位</small></button>
             </div>
             <div id="amap-stage" class="baidu-map-stage ${mapState.pickOriginMode ? 'is-picking-origin' : ''}"></div>
             <div id="amap-nav-drawer" class="amap-nav-drawer" hidden></div>
             <div id="map-fallback-overlay" class="map-fallback-overlay" ${configured && !mapState.errorText ? 'hidden' : ''}>
-              <h3>${configured ? '地图暂时不可用' : '尚未配置高德地图 Key'}</h3>
-              <p>${esc(mapState.errorText || '请在项目根目录 .env 文件中设置 AMAP_KEY 与 AMAP_SECURITY_JS_CODE 后重启后端服务，即可启用高德地图点位与路线规划。')}</p>
+              <div class="map-fallback-badge">${mapBadge('map', 'pink', 26)}</div>
+              <h3>${configured ? '地图暂时不可用' : '未配置高德地图 Key'}</h3>
+              <p>${esc(mapState.errorText || '请在 .env 中配置 AMAP_KEY 与 AMAP_SECURITY_JS_CODE 后重启服务。')}</p>
             </div>
           </div>
         </section>
@@ -2110,7 +2153,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
           const pos = [resolvedPoi.lng, resolvedPoi.lat];
           searchPinMarker = new AMap.Marker({
             position: pos,
-            content: '<div class="amap-search-pin"><span>★</span></div>',
+            content: `<div class="amap-search-pin">${mapSvg('pin', 14)}</div>`,
             offset: new AMap.Pixel(-15, -36),
             zIndex: 150
           });
@@ -2132,7 +2175,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
           source: 'manual'
         });
         mapState.pickOriginMode = false;
-        if (setNotice) setNotice(`已校准当前起点：${resolvedPoi.name}`);
+        if (setNotice) setNotice(`起点已改为：${resolvedPoi.name}`);
         await mountAndPlot();
         return;
       }
@@ -2142,7 +2185,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         setCityScope(resolvedPoi.name, { name: resolvedPoi.name, lng: resolvedPoi.lng, lat: resolvedPoi.lat, city: resolvedPoi.city || '' });
         await loadDay(state.mapDay);
         if (render) render();
-        if (setNotice) setNotice(`已锁定检索范围：${resolvedPoi.name}`);
+        if (setNotice) setNotice(`范围已切换为：${resolvedPoi.name}`);
         return;
       }
 
@@ -2166,7 +2209,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
             }
             await loadDay(state.mapDay, { focusTaskId: tid });
             if (render) render();
-            if (setNotice) setNotice(`已更新精确地点：${resolvedPoi.name}`);
+            if (setNotice) setNotice(`地点已改为：${resolvedPoi.name}`);
           } catch (err) {
             if (setNotice) setNotice(err.message || '更新任务地点失败');
           }
@@ -2191,7 +2234,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       activeInput = input;
       const seq = ++searchSeq;
       mountDropdownNear(input);
-      dropdown.innerHTML = '<div class="map-poi-status">正在高德地图中搜索精确地点…</div>';
+      dropdown.innerHTML = '<div class="map-poi-status">正在找地点…</div>';
       dropdown.hidden = false;
 
       try {
@@ -2231,12 +2274,12 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         currentItems = items;
         activePoiIdx = items.length ? 0 : -1;
         if (!items.length) {
-          dropdown.innerHTML = `<div class="map-poi-status">未找到「${esc(keyword)}」的精确结果${!isScope && !mapState.userLocation && !mapState.cityScope ? '，可先在地图规划页开启定位或设置学校/城市范围' : ''}</div>`;
+          dropdown.innerHTML = `<div class="map-poi-status">没找到「${esc(keyword)}」${!isScope && !mapState.userLocation && !mapState.cityScope ? '，先在左侧设个学校或城市试试' : ''}</div>`;
           return;
         }
         const refText = !isScope && activeCenter
-          ? `📍 ${activeCenter.city ? `${activeCenter.city} · ` : ''}${activeCenter.name || activeCenter.label || '当前视野'}（${items.length}）`
-          : `🔍 共 ${items.length} 个地点`;
+          ? `${activeCenter.city ? `${activeCenter.city} · ` : ''}${activeCenter.name || activeCenter.label || '当前视野'}（${items.length}）`
+          : `共 ${items.length} 个地点`;
         const sortBtns = !isScope && activeCenter
           ? `<span class="map-poi-sorts"><button type="button" class="map-poi-sort-btn ${mapState.searchSort === 'smart' ? 'is-active' : ''}" data-poi-sort="smart">综合</button><button type="button" class="map-poi-sort-btn ${mapState.searchSort === 'distance' ? 'is-active' : ''}" data-poi-sort="distance">最近</button></span>`
           : (!isScope && !mapState.userLocation ? '<button type="button" class="map-poi-loc-btn" data-poi-locate="1">获取定位</button>' : '');
@@ -2333,7 +2376,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         label: poi.name,
         source: 'manual'
       });
-      if (setNotice) setNotice(`已将「${poi.name}」设为当前起点！`);
+      if (setNotice) setNotice(`已把「${poi.name}」设为起点。`);
       await mountAndPlot();
     });
 
