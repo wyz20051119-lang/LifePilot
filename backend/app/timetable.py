@@ -1,4 +1,4 @@
-"""2D Timetable Grid Reconstruction, School Bell Schedules, and ICS/CSV/WakeUp File Importers."""
+"""二维课表网格空间重构、高校作息节次预设，以及 `.ics`、`.csv`、`WakeUp` 与教务 `.html` 课表文件导入解析器。"""
 from __future__ import annotations
 
 import csv
@@ -80,6 +80,7 @@ def resolve_bell_schedule(
     preset_id: str | None = None,
     custom_periods: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    """优先校验并按节次排序自定义作息时间，无有效自定义项时返回指定高校作息预设。"""
     if custom_periods:
         cleaned: list[dict[str, Any]] = []
         for idx, item in enumerate(custom_periods, start=1):
@@ -106,6 +107,7 @@ def _parse_hm(hm: str) -> dt_time | None:
 
 
 def periods_to_clock(start_p: int, end_p: int, schedule: list[dict[str, Any]]) -> tuple[dt_time, dt_time] | None:
+    """将起始与结束节次编号换算为作息表对应的起止时刻。"""
     by_p = {int(item['period']): item for item in schedule}
     if not by_p:
         return None
@@ -125,10 +127,10 @@ def periods_to_clock(start_p: int, end_p: int, schedule: list[dict[str, Any]]) -
 
 
 def week_matches(text: str, target_week: int | None) -> bool:
-    """Check whether a course cell's week expression (e.g. 1-16周, 单周, 3-9周(双)) includes target_week."""
+    """判断课程描述中的周次区间与单双周标记（如“1-16周”“3-9周(双)”）是否包含目标教学周。"""
     if target_week is None or target_week <= 0 or not text:
         return True
-    # Check explicit odd/even week marker
+    # 先校验显式的单双周限定词
     has_odd = bool(re.search(r'(?:单周|\(单\)|（单）|单\))', text))
     has_even = bool(re.search(r'(?:双周|\(双\)|（双）|双\))', text))
     if has_odd and target_week % 2 == 0:
@@ -160,9 +162,9 @@ _CN_PERIOD_MAP = {
 
 
 def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tuple[dict[int, float], float]:
-    """Locate weekday columns (0..6 -> center x) and header bottom y using row-band clustering & merged-box splitting."""
+    """通过水平行带聚类与合并宽框均分，定位顶部星期表头各列的中心横坐标与表头下沿纵坐标。"""
     top_limit = img_h * 0.32
-    candidates: list[tuple[int, float, float, float]] = []  # (wd, cx, cy, y_max)
+    candidates: list[tuple[int, float, float, float]] = []  # 候选元组：(星期索引, 中心横坐标, 中心纵坐标, 底部纵坐标)
 
     for b in boxes:
         if b['cy'] > top_limit:
@@ -171,7 +173,7 @@ def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tu
         if not txt:
             continue
 
-        # 1. Check if OCR merged multiple weekday headers into one wide box (e.g. "周一 周二 周三 周四 周五")
+        # 1. `OCR` 将多个星期表头合并为同一宽框时，按命中数量均分宽度推算各列中心横坐标
         multi = list(re.finditer(r'(?:星期|周)([一二三四五六日天])', txt))
         if len(multi) >= 2:
             span_w = max(1.0, b['x_max'] - b['x_min'])
@@ -182,13 +184,13 @@ def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tu
                 candidates.append((wd, est_cx, b['cy'], b['y_max']))
             continue
 
-        # 2. Single explicit weekday ("周一", "星期二", "周一 12/14")
+        # 2. 单个显式星期标签（如“周一”“星期二”“周一 12/14”）
         m = re.search(r'(?:星期|周)([一二三四五六日天])', txt)
         wd: int | None = None
         if m:
             wd = WEEKDAY_MAP[m.group(1)]
         else:
-            # Bare single CJK weekday ("一", "二", or "一\n14")
+            # 单字中文星期表头（如“一”“二”）或英文星期缩写
             first_tok = re.split(r'[\s/\d]+', txt)[0]
             if first_tok in ('一', '二', '三', '四', '五', '六', '日', '天') and len(txt) <= 6 and b['x_min'] > img_w * 0.08:
                 wd = WEEKDAY_MAP[first_tok]
@@ -204,7 +206,7 @@ def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tu
     if not candidates:
         return {}, 0.0
 
-    # Cluster candidates by horizontal y-band so stray "一"/"二" in top title bar never pollute headers
+    # 按水平纵坐标行带聚类，避免顶部标题栏中零散的“一”“二”干扰真实表头行
     band_tol = max(18.0, img_h * 0.04)
     best_band: dict[int, tuple[float, float]] = {}
     for _, _, ref_cy, _ in candidates:
@@ -212,7 +214,7 @@ def _detect_weekday_headers(boxes: list[dict], img_w: float, img_h: float) -> tu
         for wd, cx, cy, y_max in sorted(candidates, key=lambda item: abs(item[2] - ref_cy)):
             if abs(cy - ref_cy) <= band_tol and wd not in band:
                 band[wd] = (cx, y_max)
-        # Ensure weekday x-coordinates increase monotonically
+        # 校验星期列的横坐标从左向右严格单调递增
         wds = sorted(band.keys())
         monotonic = all(band[wds[i]][0] < band[wds[i + 1]][0] for i in range(len(wds) - 1))
         if monotonic and len(band) > len(best_band):
@@ -250,10 +252,10 @@ def _detect_period_rows(
     first_col_left: float,
     max_periods: int,
 ) -> dict[int, tuple[float, float]]:
-    """Detect left-axis period rows supporting single digits, WakeUp '1 08:20', paired '1-2'/'第一大节', and CJK numerals."""
+    """定位左侧节次轴各行的纵向区间，兼容单节数字、`WakeUp` 带时刻节次、双节合并标签与中文节次。"""
     axis_limit_x = max(img_w * 0.15, first_col_left)
     anchors: dict[int, float] = {}
-    paired_centers: list[tuple[int, int, float]] = []  # (p1, p2, cy)
+    paired_centers: list[tuple[int, int, float]] = []  # 双节合并记录：(起始节次, 结束节次, 中心纵坐标)
 
     for b in boxes:
         if b['cy'] <= header_bottom or b['cx'] > axis_limit_x:
@@ -262,7 +264,7 @@ def _detect_period_rows(
         if not txt:
             continue
 
-        # 1. Paired big-slot label in academic systems: "1-2", "01-02", "第1-2节", "上午1-2"
+        # 1. 教务系统常见的双节合并标签（如 `1-2`、`01-02`、“第1-2节”）
         m_pair = re.search(r'(?:^|[第上午下午晚上\s])0?(\d{1,2})\s*[-–—~]\s*0?(\d{1,2})\s*节?$', txt)
         if m_pair:
             p1, p2 = int(m_pair.group(1)), int(m_pair.group(2))
@@ -270,7 +272,7 @@ def _detect_period_rows(
                 paired_centers.append((p1, p2, b['cy']))
                 continue
 
-        # 2. "第一大节" .. "第六大节" (each big slot = 2 periods)
+        # 2. “第一大节”至“第六大节”标签，每大节对应连续两小节
         m_big = re.match(r'^第([一二三四五六])大节$', txt)
         if m_big:
             big_idx = _CN_PERIOD_MAP[m_big.group(1)]
@@ -279,7 +281,7 @@ def _detect_period_rows(
                 paired_centers.append((p1, p2, b['cy']))
                 continue
 
-        # 3. Single period with optional WakeUp clock timestamp ("1", "第1节", "1 08:20", "01\n08:20-09:05")
+        # 3. 单节编号，兼容 `WakeUp` 附带起止时刻的写法
         m_single = re.match(r'^第?0?(\d{1,2})节?(?:\s+\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?)?$', txt)
         if m_single:
             p = int(m_single.group(1))
@@ -287,7 +289,7 @@ def _detect_period_rows(
                 anchors[p] = b['cy']
                 continue
 
-        # 4. Chinese numeral period ("一".."十二" or "第一节".."第十二节")
+        # 4. 纯中文数字节次标签
         m_cn = re.match(r'^第?([十一二三四五六七八九]{1,3})节?$', txt)
         if m_cn and m_cn.group(1) in _CN_PERIOD_MAP:
             p = _CN_PERIOD_MAP[m_cn.group(1)]
@@ -297,7 +299,7 @@ def _detect_period_rows(
     body_top = header_bottom + 4.0
     body_bottom = max([b['y_max'] for b in boxes if b['y_min'] > header_bottom] or [img_h])
 
-    # Estimate true single-period row height from all axis observations (single + paired midpoints)
+    # 联合单节锚点与双节中心点估算单节标准行高，再推算各节次的上下纵坐标边界
     obs: list[tuple[float, float]] = [(float(p), cy) for p, cy in anchors.items()]
     for p1, p2, cy in paired_centers:
         obs.append(((p1 + p2) / 2.0, cy))
@@ -340,6 +342,7 @@ def _detect_period_rows(
 
 
 def _clean_course_title(lines: list[str]) -> str:
+    """剔除课程单元格中的装饰符号、课程性质标签及独立周次节次行，拼接出干净的课程名与教室。"""
     kept: list[str] = []
     for ln in lines:
         s = ln.strip().lstrip('@*◇★●■◆▶')
@@ -364,7 +367,7 @@ def parse_timetable_grid(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Reconstruct 2D timetable courses from OCR bounding boxes and return (events, structured_grid_text)."""
+    """根据 `OCR` 文本框二维坐标还原课表行列结构，输出目标周课程列表与结构化网格文本。"""
     if not boxes:
         return [], ''
     img_w = float(img_size[0]) if img_size else max(b['x_max'] for b in boxes)
@@ -385,13 +388,13 @@ def parse_timetable_grid(
         return [], ''
     row_h = next(iter(rows.values()))[1] - next(iter(rows.values()))[0]
 
-    # Assign body boxes to weekday columns
+    # 将表头下方、左侧节次轴右侧的正文文本框归入横向距离最近的星期列
     by_col: dict[int, list[dict]] = {wd: [] for wd in col_x}
     for b in boxes:
         if b['cy'] <= header_bottom + 2.0 or b['cx'] < first_col_left:
             continue
         txt = b['text'].strip()
-        # Skip pure clock times or period labels on left axis
+        # 跳过混入正文区域的纯时刻或纯节次编号
         if re.match(r'^\d{1,2}[:：]\d{2}$', txt) or re.match(r'^第?\d{1,2}节?$', txt):
             continue
         nearest_wd = min(col_x.keys(), key=lambda wd: abs(b['cx'] - col_x[wd]))
@@ -409,7 +412,7 @@ def parse_timetable_grid(
         if not col_boxes:
             continue
 
-        # Cluster vertically adjacent lines belonging to the same course cell
+        # 合并同一星期列中纵向紧邻的多行文本框，还原完整课程卡片
         clusters: list[list[dict]] = []
         for b in col_boxes:
             if not clusters:
@@ -417,7 +420,7 @@ def parse_timetable_grid(
                 continue
             prev = clusters[-1][-1]
             gap = b['y_min'] - prev['y_max']
-            # Lines within the same course block have small vertical gap (< 0.55 * row_h)
+            # 同一课程色块内的多行文字纵向间距不超过标准行高的 0.52 倍
             if gap <= max(16.0, row_h * 0.52):
                 clusters[-1].append(b)
             else:
@@ -431,7 +434,7 @@ def parse_timetable_grid(
             if not week_matches(joined, target_week):
                 continue
 
-            # Check explicit period expression inside cell first (e.g., "1-2节", "(3-4节)")
+            # 优先读取单元格内显式写明的节次区间，未写明时由卡片上下边界纵坐标映射起止节次
             explicit_p = re.search(r'(\d{1,2})\s*[-–—~]\s*(\d{1,2})\s*节', joined)
             if explicit_p:
                 start_p, end_p = int(explicit_p.group(1)), int(explicit_p.group(2))
@@ -440,11 +443,11 @@ def parse_timetable_grid(
                 bot_y = max(c['y_max'] for c in cluster)
                 start_p = y_to_period(top_y + min(row_h * 0.25, (bot_y - top_y) * 0.3))
                 end_p = y_to_period(bot_y - min(row_h * 0.2, (bot_y - top_y) * 0.2))
-                # University courses are almost always at least 2 periods (1-2, 3-4, 5-6, 7-8, 9-10)
+                # 高校课程通常至少连上两小节；奇数节起始且仅覆盖单行高时自动顺延至下一节
                 if end_p <= start_p and start_p % 2 == 1 and (start_p + 1) in rows:
                     end_p = start_p + 1
 
-            # Check explicit clock time inside cell
+            # 单元格内已含具体起止时刻时直接解析，否则按节次查询作息表换算
             tr = re.search(r'(\d{1,2})[:：](\d{2})\s*[-–—~到至]\s*(\d{1,2})[:：](\d{2})', joined)
             if tr:
                 st = _parse_hm(f'{tr.group(1)}:{tr.group(2)}')
@@ -486,7 +489,7 @@ def parse_schedule_text_enhanced(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse plain schedule text supporting both HH:MM-HH:MM and 第1-2节 expressions."""
+    """解析纯文本课表或日程描述，同时兼容 `HH:MM-HH:MM` 时刻区间与“第 `1-2` 节”节次写法。"""
     results: list[dict[str, Any]] = []
     lines = [ln.strip() for ln in re.split(r'[\r\n；;]+', text) if ln.strip()]
     current_day_offset = 0
@@ -527,7 +530,7 @@ def parse_schedule_text_enhanced(
 
 
 # ---------------------------------------------------------------------------
-# ICS / CSV / WakeUp File Import Parsers (100% deterministic accuracy)
+# `.ics`、`.csv`、`WakeUp` 与教务 `.html` 课表文件确定性解析器
 # ---------------------------------------------------------------------------
 
 def _parse_ics_dt(raw_val: str, tzid: str | None, default_tz: ZoneInfo) -> datetime | None:
@@ -552,7 +555,7 @@ def _parse_ics_dt(raw_val: str, tzid: str | None, default_tz: ZoneInfo) -> datet
 
 
 def parse_ics_schedule(content: str, week_monday: date, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """Parse standard .ics (iCalendar) timetable exports including weekly RRULE expansion for target week."""
+    """解析标准 `.ics` 日历文件，展开按周重复的 `RRULE` 规则并筛选落在目标周内的日程。"""
     unfolded = re.sub(r'\r?\n[ \t]', '', content)
     week_start_dt = datetime.combine(week_monday, dt_time(0, 0), tzinfo=tz)
     week_end_dt = week_start_dt + timedelta(days=7)
@@ -615,7 +618,7 @@ def parse_ics_schedule(content: str, week_monday: date, tz: ZoneInfo) -> list[di
                 'evidence': f'ICS 日程 · {summary}'[:160],
             })
 
-    # If none fell into target week, project unique non-expired weekly templates onto target week
+    # 按课程起始时间升序排列解析结果
     events.sort(key=lambda x: x['start_at'])
     return events
 
@@ -627,7 +630,7 @@ def parse_csv_schedule(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse WakeUp / university CSV timetable exports."""
+    """解析 `WakeUp` 或教务导出的 `.csv` 与制表符分隔课表，兼容显式起止时间列与起止节次列。"""
     cleaned = content.lstrip('\ufeff')
     dialect = 'excel-tab' if '\t' in cleaned.splitlines()[0] else 'excel'
     reader = csv.DictReader(io.StringIO(cleaned), dialect=dialect)
@@ -701,7 +704,7 @@ def parse_wakeup_schedule(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse WakeUp (.wakeup_schedule) 5-line JSON export."""
+    """解析 `WakeUp` 导出的 `.wakeup_schedule` 五行 `JSON` 课表文件，优先使用文件自带的节次时刻表。"""
     lines = [ln.strip() for ln in content.strip().splitlines() if ln.strip()]
     if len(lines) < 5:
         return []
@@ -734,7 +737,7 @@ def parse_wakeup_schedule(
             continue
         sw = int(item.get('startWeek') or 1)
         ew = int(item.get('endWeek') or 30)
-        wtype = int(item.get('type') or 0)  # 0=all, 1=odd, 2=even
+        wtype = int(item.get('type') or 0)  # 周次类型：0 为全周，1 为单周，2 为双周
         if target_week is not None:
             if not (sw <= target_week <= ew):
                 continue
@@ -768,7 +771,7 @@ def parse_wakeup_schedule(
 
 
 class _HTMLTableExtractor(html.parser.HTMLParser):
-    """Lightweight standard-library HTML <table> grid parser supporting rowspan & colspan."""
+    """基于标准库 `HTMLParser` 的轻量 `<table>` 提取器，保留各单元格的 `rowspan` 与 `colspan` 跨度。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -823,7 +826,7 @@ def parse_html_schedule(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse saved academic affairs (.html) course table pages (正方 / 强智 / 树维)."""
+    """解析正方、强智、树维等教务系统导出的 `.html` 课表网页，自动展开跨行单元格并拆分同格多门课。"""
     parser = _HTMLTableExtractor()
     try:
         parser.feed(content)
@@ -832,9 +835,9 @@ def parse_html_schedule(
 
     events: list[dict[str, Any]] = []
     for raw_rows in parser.tables:
-        # Expand rowspans into a 2D grid of (text, span_rows)
+        # 展开 `rowspan` 跨行占位，使每一行的列下标与表头星期列严格对齐
         grid: list[list[tuple[str, int]]] = []
-        carry: dict[int, tuple[int, str]] = {}  # col -> (remaining_rows, "")
+        carry: dict[int, tuple[int, str]] = {}  # 记录被上方跨行单元格占用的列下标及剩余跨行数
         for r in raw_rows:
             expanded: list[tuple[str, int]] = []
             col = 0
@@ -858,7 +861,7 @@ def parse_html_schedule(
                 col += 1
             grid.append(expanded)
 
-        # Locate weekday header row
+        # 在前 6 行中定位至少包含 4 个星期列标题的表头行
         col_to_wd: dict[int, int] = {}
         header_r = -1
         for r_idx, row in enumerate(grid[:6]):
@@ -878,7 +881,7 @@ def parse_html_schedule(
         for row in grid[header_r + 1:]:
             if not row:
                 continue
-            # Detect period from left-most 1..2 label columns
+            # 从星期列左侧的轴标签列提取当前行的起始与结束节次
             row_start_p: int | None = None
             row_end_p: int | None = None
             first_wd_col = min(col_to_wd.keys())
@@ -903,7 +906,7 @@ def parse_html_schedule(
                 cell_txt, rspan = row[c_idx]
                 if not cell_txt or len(cell_txt.strip()) < 2:
                     continue
-                # Split multiple courses stacked inside the same cell (e.g. odd/even week courses separated by blank lines or -----)
+                # 同一单元格内以分隔横线或空行叠放多门单双周课程时，逐块拆分并独立匹配周次
                 sub_blocks = [b.strip() for b in re.split(r'-{3,}|\n{2,}', cell_txt) if b.strip()]
                 for block in sub_blocks:
                     if not week_matches(block, target_week):
@@ -947,6 +950,7 @@ def parse_schedule_file(
     period_schedule: list[dict[str, Any]],
     target_week: int | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
+    """根据文件名后缀与内容特征自动分发至 `.ics`、`.html`、`.wakeup_schedule` 或 `.csv` 解析器。"""
     low = (filename or '').lower()
     if low.endswith('.ics') or 'BEGIN:VCALENDAR' in content:
         return parse_ics_schedule(content, week_monday, tz), 'ics-import-v1'

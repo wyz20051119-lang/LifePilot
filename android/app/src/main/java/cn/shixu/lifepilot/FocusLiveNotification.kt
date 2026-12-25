@@ -10,8 +10,8 @@ import android.content.Intent
 import android.os.Build
 
 /**
- * Fluid-Cloud / Live-Activity style ongoing system notification for Focus Sessions.
- * Supports one-tap "Done" and "+15m Extend" directly from the Android notification shade.
+ * 专注计时常驻通知栏控制器（流体云 / 实时状态样式）。
+ * 在通知栏持续展示剩余倒计时与进度条，并提供免解锁一键“已完成”与“`+15` 分顺延”广播动作。
  */
 object FocusLiveNotification {
     const val CHANNEL_ID = "lifepilot_focus_live"
@@ -108,6 +108,7 @@ object FocusLiveNotification {
     }
 }
 
+// 接收通知栏快捷按钮广播并转发给运行中的 `ViewModel`；进程已被回收且无监听者时直接关闭残留通知
 class FocusNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return

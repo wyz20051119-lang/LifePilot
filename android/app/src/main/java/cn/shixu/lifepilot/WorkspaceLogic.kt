@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 工作台纯函数业务规则与日期时区换算工具（与网页端逻辑保持一致，便于独立单元测试）。
+ * 负责 `ISO-8601` 时间戳解析、周起始日推算、跨午夜排程时长截断分摊、标签校验、候选追问过滤与行程分享文本拼装。
+ */
+
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
@@ -22,7 +27,7 @@ data class TimelineEntry(
     val location: String,
     val startAt: String,
     val endAt: String,
-    val kind: String, // "event" | "task"
+    val kind: String, // `"event"` 固定日程 | `"task"` 已排任务
     val done: Boolean = false
 )
 
@@ -156,8 +161,8 @@ object WorkspaceLogic {
     }
 
     /**
-     * Pro-rates scheduled task duration within [dayKey]'s [00:00, 24:00) local window,
-     * matching Web 0.4's cross-midnight duration split rule.
+     * 计算指定日期本地 `[00:00, 24:00)` 窗口内未完成已排任务的重叠总分钟数，
+     * 跨午夜任务仅统计落在当日窗口内的时长，与网页端统计规则一致。
      */
     fun plannedMinutesForDay(entries: List<TimelineEntry>, dayKey: String, zone: ZoneId = ZoneId.systemDefault()): Int {
         val dayDate = LocalDate.parse(dayKey, DAY_FORMAT)
@@ -189,8 +194,7 @@ object WorkspaceLogic {
     }
 
     /**
-     * Preserves original sub-second / timezone offset string if the user did not alter the timestamp,
-     * preventing unintended precision or DST drift during partial task edits.
+     * 用户未改动截止时间时原样返回初始 `ISO-8601` 字符串，避免局部编辑其他字段时丢失亚秒精度或改变原始时区偏移。
      */
     fun effectiveDeadlineIso(currentIso: String, originalIso: String): String? {
         val trimmed = currentIso.trim()

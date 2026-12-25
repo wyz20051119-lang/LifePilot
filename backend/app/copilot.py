@@ -1,4 +1,4 @@
-"""AI Copilot, Task Breakdown, Focus Tracking, Schedule OCR Import, and Daily Insights."""
+"""智能副驾驶核心模块：突发变动重排、任务微步骤拆解、专注计时冲突检测、课表多级导入、每日复盘与实时天气评估。"""
 from __future__ import annotations
 
 import base64
@@ -47,6 +47,7 @@ def _valid_tz(value: str) -> str:
 
 
 def _cn_to_int(raw: str) -> int | None:
+    """将阿拉伯数字或百以内的中文数字字符串解析为整数。"""
     raw = raw.strip()
     if raw.isdigit():
         return int(raw)
@@ -72,6 +73,7 @@ def _get_http_client() -> httpx.Client:
 
 
 def _call_chat_json(system_prompt: str, user_prompt: str, max_tokens: int = 1200) -> dict[str, Any] | None:
+    """调用文本大模型并解析返回的 `JSON` 字典，未配置密钥或调用异常时返回 `None`。"""
     if not is_llm_configured():
         return None
     base_url = _env('LLM_BASE_URL').rstrip('/')
@@ -111,6 +113,7 @@ def _call_vision_json(
     image_mime: str,
     max_tokens: int = 2000,
 ) -> dict[str, Any] | None:
+    """调用视觉大模型分析 `Base64` 图片并解析返回的 `JSON` 字典，未配置视觉模型时返回 `None`。"""
     if not is_vision_configured() or not image_data:
         return None
     base_url = (_env('LLM_VISION_BASE_URL') or _env('LLM_BASE_URL')).rstrip('/')
@@ -153,7 +156,7 @@ def _call_vision_json(
 
 
 # ---------------------------------------------------------------------------
-# 1. Disruption Copilot: "临时有变？一句话动态救急重排"
+# 1. 突发变动副驾驶：解析一句话临时变化并联动双策略重排
 # ---------------------------------------------------------------------------
 
 class DisruptionRequest(BaseModel):
@@ -197,13 +200,14 @@ def _parse_disruption_rules(
     now_local: datetime,
     pending_tasks: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    """用离线正则规则解析突发变动文本，提取提前结束排程、顺延既有待办和新增临时固定日程三类指令。"""
     proposed_events: list[dict[str, Any]] = []
     affected_tasks: list[dict[str, Any]] = []
     window_adjustment: dict[str, Any] | None = None
 
     clauses = [c.strip() for c in re.split(r'[，,。；;\n]+', text) if c.strip()]
     for clause in clauses:
-        # Case A: "今晚九点后别排事 / 8点以后休息"
+        # 情形一：收缩当日可排程截止时刻（如“今晚九点后别排事”“8点以后休息”）
         cap_match = re.search(
             r'(今晚|今天晚上|晚上|今天|明天)?\s*([0-9一二两三四五六七八九十]{1,3})点(半|[0-9]{1,2}分?)?\s*(?:以?后|之后).{0,6}(?:别排|不排|休息|早睡|结束|停止)',
             clause,
@@ -222,7 +226,7 @@ def _parse_disruption_rules(
                     }
                     continue
 
-        # Case B: Postpone/defer an existing task ("把取快递挪到明天 / 快递推迟到后天 / 取消今天还书")
+        # 情形二：按双字词重合匹配既有待办并顺延至明天或后天
         if any(k in clause for k in ('挪到', '推迟', '延期', '改到', '放明天', '明天再', '后天再', '暂缓')):
             days_shift = 2 if '后天' in clause else 1
             matched_any = False
@@ -246,7 +250,7 @@ def _parse_disruption_rules(
             if matched_any:
                 continue
 
-        # Case C: Sudden fixed event ("下午三点临时多了个组会开一小时" / "15:00-16:30 临时会议")
+        # 情形三：识别新增的临时固定时间段或单起点加时长的临时日程
         range_match = re.search(
             r'(明天|后天|今天)?\s*(上午|下午|晚上|今晚|中午)?\s*(\d{1,2})[:：](\d{2})\s*[-到至~]\s*(\d{1,2})[:：](\d{2})',
             clause,
@@ -327,6 +331,7 @@ def _parse_disruption_with_llm(
     now_local: datetime,
     pending_tasks: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    """调用大模型解析突发变动意图，严格过滤不在现有待办列表中的 `task_id`，无有效结果时回退规则解析。"""
     task_brief = [
         {'id': t['id'], 'title': t.get('title', ''), 'location': t.get('location'), 'deadline': t.get('deadline')}
         for t in pending_tasks[:30]
@@ -414,6 +419,7 @@ def _parse_disruption_with_llm(
 
 @router.post('/copilot/disruption')
 def handle_disruption(body: DisruptionRequest):
+    """处理突发变动请求：`apply_now=False` 时仅返回变动预览，为 `True` 时写入临时日程、延期任务并生成新排程方案。"""
     tz = ZoneInfo(body.timezone)
     now_local = datetime.now(tz)
     with connect() as conn:
@@ -461,7 +467,7 @@ def handle_disruption(body: DisruptionRequest):
             if row:
                 updated_task_ids.append(str(row['id']))
 
-        # Determine replanning window
+        # 计算重排时间窗口：优先采用用户指定或突发收缩后的截止时刻，若旧窗口已过期则重置为当前至次日 22:00
         active = current_confirmed_plan(conn)
         default_start = now_local.replace(second=0, microsecond=0)
         default_end = datetime.combine(now_local.date() + timedelta(days=1), dt_time(22, 0), tzinfo=tz)
@@ -497,7 +503,7 @@ def handle_disruption(body: DisruptionRequest):
 
 
 # ---------------------------------------------------------------------------
-# 2. Task AI Breakdown & Subtasks Checklist
+# 2. 任务微步骤拆解与子清单管理
 # ---------------------------------------------------------------------------
 
 class SubtaskItem(BaseModel):
@@ -514,6 +520,7 @@ class SubtasksUpdate(BaseModel):
 
 
 def _offline_breakdown(title: str, total_minutes: int | None, notes: str) -> list[dict[str, Any]]:
+    """按任务所属场景（汇报、写作、复习、跑腿、通用）和预计总耗时，按比例拆分为 5 分钟整数倍的可执行子步骤。"""
     budget = total_minutes or 45
     t = f'{title} {notes}'.lower()
     if any(k in t for k in ('ppt', '答辩', '汇报', '演讲', '展示')):
@@ -536,6 +543,7 @@ def _offline_breakdown(title: str, total_minutes: int | None, notes: str) -> lis
 
 @router.post('/tasks/{task_id}/breakdown')
 def breakdown_task(task_id: UUID, save: bool = True):
+    """将指定任务拆解为 3 至 5 个低阻力微步骤，优先调用大模型生成，失败或未配置时采用离线场景模板。"""
     with connect() as conn:
         row = conn.execute('SELECT * FROM tasks WHERE id=%s', (task_id,)).fetchone()
         if row is None:
@@ -626,7 +634,7 @@ def save_subtasks(task_id: UUID, body: SubtasksUpdate):
 
 
 # ---------------------------------------------------------------------------
-# 3. Focus Sessions & Overtime Conflict Check ("灵动岛专注计时 + 超时顺延联动")
+# 3. 专注计时记录与超时顺延冲突检测
 # ---------------------------------------------------------------------------
 
 class FocusSessionInput(BaseModel):
@@ -642,6 +650,7 @@ class FocusSessionInput(BaseModel):
 
 @router.post('/focus/sessions', status_code=201)
 def record_focus_session(body: FocusSessionInput):
+    """记录一次专注计时会话并累加关联任务实测耗时；若用户选择延长专注，检查延长窗口是否挤压后续日程或已排任务。"""
     now = datetime.now(timezone.utc)
     started = now - timedelta(minutes=body.actual_minutes)
     conflict_warning = None
@@ -716,7 +725,7 @@ def list_focus_sessions():
 
 
 # ---------------------------------------------------------------------------
-# 4. Schedule / Timetable OCR Batch Import ("拍课表/会议表截图一键导入固定日程")
+# 4. 课表与会议表截图及文件批量识别导入接口
 # ---------------------------------------------------------------------------
 
 class PeriodSlotInput(BaseModel):
@@ -732,7 +741,7 @@ class ScheduleImportRequest(BaseModel):
     image_data: str | None = None
     image_mime: Literal['image/jpeg', 'image/png', 'image/webp'] | None = None
     timezone: str = 'Asia/Shanghai'
-    week_start: str | None = None  # YYYY-MM-DD (Monday of target week)
+    week_start: str | None = None  # 目标周周一日期（格式 `YYYY-MM-DD`）
     bell_preset: str | None = None
     custom_periods: list[PeriodSlotInput] | None = None
     target_week: int | None = Field(default=None, ge=1, le=30)
@@ -831,6 +840,7 @@ def _parse_schedule_text_rules(text: str, week_monday: date, tz: ZoneInfo) -> li
 
 
 def _attach_conflicts(extracted: list[dict[str, Any]]) -> None:
+    """逐条查询提取出的候选日程是否与已保存的固定日程存在时间重叠，并写入冲突日程名称。"""
     with connect() as conn:
         for ev in extracted:
             s_dt = datetime.fromisoformat(ev['start_at'])
@@ -879,6 +889,7 @@ def list_bell_presets():
 
 @router.post('/calendar/import-file')
 def import_schedule_file(body: ScheduleFileImportRequest):
+    """解析上传的 `.ics`、`.csv`、`.wakeup_schedule` 或 `.html` 课表文件，并标注与现有固定日程的时间冲突。"""
     tz = ZoneInfo(body.timezone)
     today_local = datetime.now(tz).date()
     week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
@@ -908,6 +919,7 @@ def import_schedule_file(body: ScheduleFileImportRequest):
 
 @router.post('/calendar/import-image')
 def import_schedule_image(body: ScheduleImportRequest):
+    """四级课表截图与文本导入管线：依次尝试视觉大模型、二维 `OCR` 网格重构、网格辅助文本大模型及规则解析。"""
     tz = ZoneInfo(body.timezone)
     today_local = datetime.now(tz).date()
     week_monday = date.fromisoformat(body.week_start) if body.week_start else _monday_of(today_local)
@@ -921,7 +933,7 @@ def import_schedule_image(body: ScheduleImportRequest):
     grid_summary = ''
     grid_events: list[dict[str, Any]] = []
 
-    # Tier 1 (Plan A): Direct Vision Multimodal LLM on timetable image
+    # 第一级：已配置多模态视觉大模型时，直接端到端识别课表图片中的星期列与节次行
     if body.image_data and is_vision_configured():
         vision_sys = (
             '你是高校二维课表视觉解析专家。请直接观察课表图片中的「表头星期列」与「左侧节次/时间行」，'
@@ -944,7 +956,7 @@ def import_schedule_image(body: ScheduleImportRequest):
         if extracted:
             engine = 'vision-schedule-v1'
 
-    # Tier 2 (Plan E + Plan B): Enhanced Image Preprocessing + 2D RapidOCR Grid Reconstruction
+    # 第二级：执行图像预处理增强并通过带位置坐标的 `OCR` 重构二维课表网格
     combined_text = body.text.strip()
     if body.image_data and not extracted:
         boxes, img_size, ocr_text, ocr_engine = ocr.extract_boxes_from_image(
@@ -973,7 +985,7 @@ def import_schedule_image(body: ScheduleImportRequest):
             'notice': '未从图片中识别到清晰文字，请换一张更清晰的课表截图、直接导入 .ics/.csv 文件，或粘贴课表文字。',
         }
 
-    # Tier 3: Text LLM assisted by 2D-reconstructed grid cells (much more accurate than flat OCR text)
+    # 第三级：将二维网格还原出的结构化单元格文本输入文本大模型做语义规整
     if not extracted and is_llm_configured():
         sys_prompt = (
             '你是课表与固定日程结构化助手。请结合给定的作息节次表 period_schedule 与 week_monday（周一=+0天…周日=+6天），'
@@ -997,7 +1009,7 @@ def import_schedule_image(body: ScheduleImportRequest):
         if extracted:
             engine = 'llm-grid-ocr-v2' if grid_summary else ('llm-schedule-ocr-v1' if ocr_text else 'llm-schedule-v1')
 
-    # Tier 4: Deterministic 2D Grid Reconstruction -> Enhanced Text Rules (supports 第1-2节 + HH:MM)
+    # 第四级：回退采用确定性二维网格结果或兼容节次与时刻区间的增强文本规则解析
     if not extracted and grid_events:
         extracted = grid_events
         engine = f'grid-2d-{ocr_engine or "ocr"}-v2'
@@ -1026,6 +1038,7 @@ def import_schedule_image(body: ScheduleImportRequest):
 
 @router.post('/calendar/events/batch', status_code=201)
 def create_events_batch(body: BatchEventsRequest):
+    """批量写入核对后的固定日程，自动跳过与现有日程重叠的条目并返回成功与跳过清单。"""
     created = []
     skipped = []
     with connect() as conn:
@@ -1052,11 +1065,12 @@ def create_events_batch(body: BatchEventsRequest):
 
 
 # ---------------------------------------------------------------------------
-# 5. Daily Morning Brief & Weekly Honest Review + Duration Self-Calibration
+# 5. 每日晨间简报、近 7 天执行复盘与耗时预估偏差自校准
 # ---------------------------------------------------------------------------
 
 @router.get('/insights/daily')
 def daily_insights(tz_name: str = 'Asia/Shanghai'):
+    """汇总今日固定日程、最长连续空闲窗口、同地点顺路待办簇，以及近 7 天专注实测耗时与预估耗时的偏差校准建议。"""
     tz_name = _valid_tz(tz_name)
     tz = ZoneInfo(tz_name)
     now_local = datetime.now(tz)
@@ -1085,7 +1099,7 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
         if t.get('status') == 'done' and t.get('completed_at') and parse_iso_utc(t['completed_at']) >= week_ago
     )
 
-    # Compute longest uninterrupted free slot in today's remaining daytime window
+    # 扫描今日剩余白天区间（`08:00` 至 `22:30`），找出最长的一段无固定日程打断的连续空闲时间
     cursor = max(now_local.replace(second=0, microsecond=0), day_start)
     busy_intervals = []
     for ev in today_events:
@@ -1113,7 +1127,7 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
         else None
     )
 
-    # Top priority focus recommendation
+    # 按高优先级优先、截止时间升序选出当前最值得专注推进的首要待办
     sorted_pending = sorted(
         pending,
         key=lambda t: (
@@ -1123,7 +1137,7 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
     )
     top_task = sorted_pending[0] if sorted_pending else None
 
-    # Errand chaining clusters (real pending tasks sharing same location)
+    # 按地点聚合至少包含 2 项待办的同地点顺路任务簇
     loc_groups: dict[str, list[str]] = {}
     for t in pending:
         loc = (t.get('location') or '').strip()
@@ -1135,7 +1149,7 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
         if len(titles) >= 2
     ]
 
-    # Calm 2-sentence daily brief
+    # 拼接时段问候语、首要推进建议以及同地点连办或逾期重排提醒
     hour = now_local.hour
     greeting = '早安' if hour < 11 else '午安' if hour < 14 else '下午好' if hour < 18 else '晚上好'
     advice_parts = []
@@ -1151,12 +1165,12 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
     elif overdue:
         advice_parts.append(f'有 {len(overdue)} 项已过参考截止，建议用「一句话调整」把它们重新安放到合适时段。')
 
-    # Real saved buffer from confirmed plan
+    # 从当前已确认计划的统计指标中读取同地点连办节省的缓冲分钟数
     saved_buffer = 0
     if active_plan:
         saved_buffer = int((active_plan['data'].get('metrics') or {}).get('saved_buffer_minutes') or 0)
 
-    # Real duration calibration from focus_sessions
+    # 对比近 7 天专注会话的计划分钟数与实际分钟数均值，计算耗时预估偏差比例
     total_focus_mins = sum(r['actual_minutes'] for r in focus_rows)
     if focus_rows:
         avg_planned = round(sum(r['planned_minutes'] for r in focus_rows) / len(focus_rows), 1)
@@ -1213,7 +1227,7 @@ def daily_insights(tz_name: str = 'Asia/Shanghai'):
 
 @router.get('/copilot/next-action')
 def recommend_next_action(tz_name: str = 'Asia/Shanghai'):
-    """Context-aware Smart Next-Action Advisor: matches pending tasks to current free window & urgency."""
+    """情境感知下一步行动推荐：结合距下一场固定日程的空档时长、任务耗时匹配度、截止紧迫度与优先级综合打分。"""
     tz_name = _valid_tz(tz_name)
     tz = ZoneInfo(tz_name)
     now_local = datetime.now(tz)
@@ -1339,7 +1353,7 @@ ADVERSE_WEATHER_RE = re.compile(r'雨|雪|雷|暴|冰雹|沙尘|霾|雾')
 
 @router.post('/copilot/weather-check')
 def check_weather_impact(body: WeatherCheckRequest):
-    """Evaluate real-time weather impact on pending outdoor tasks and prepare a one-click reschedule prompt."""
+    """评估实时天气现象与风力等级对室外跑腿待办的影响，恶劣天气下生成一键顺延重排提示词。"""
     _valid_tz(body.tz_name)
     w = body.weather.strip()
     is_adverse = bool(ADVERSE_WEATHER_RE.search(w))
@@ -1397,7 +1411,7 @@ def check_weather_impact(body: WeatherCheckRequest):
 
 
 # ---------------------------------------------------------------------------
-# 6. Free-Quota External APIs: Open-Meteo Live Weather (Zero-Key) & Free Vision/OCR Hub
+# 6. 免密钥 `Open-Meteo` 实时天气查询与免费大模型及 `OCR` 服务商配置接口
 # ---------------------------------------------------------------------------
 
 _WMO_WEATHER_CN: dict[int, str] = {
@@ -1464,7 +1478,7 @@ FREE_AI_PROVIDERS: dict[str, dict[str, Any]] = {
 
 
 def fetch_open_meteo_live(lat: float = 35.943, lng: float = 120.175, city: str = '青岛市') -> dict[str, Any]:
-    """Fetch real-time weather via free zero-key Open-Meteo API with 15-min memory cache."""
+    """调用免密钥 `Open-Meteo` 接口查询实时气温、风速、降水与 `WMO` 天气状况，相同坐标网格缓存 15 分钟。"""
     cache_key = f'{lat:.2f},{lng:.2f}'
     now_ts = time_mod.time()
     cached = _WEATHER_CACHE.get(cache_key)
@@ -1485,7 +1499,7 @@ def fetch_open_meteo_live(lat: float = 35.943, lng: float = 120.175, city: str =
     weather_cn = _WMO_WEATHER_CN.get(code, '多云')
     temp_val = cur.get('temperature_2m')
     wind_kmh = float(cur.get('wind_speed_10m') or 0.0)
-    # Approximate Beaufort wind scale from km/h
+    # 按每小时公里风速近似折算蒲福风力等级
     wind_level = '6级' if wind_kmh >= 39 else '4级' if wind_kmh >= 20 else '2级'
     result = {
         'provider': 'open-meteo-free',
@@ -1506,7 +1520,7 @@ def fetch_open_meteo_live(lat: float = 35.943, lng: float = 120.175, city: str =
 
 @router.get('/copilot/weather-live')
 def live_weather_and_impact(lat: float = 35.943, lng: float = 120.175, city: str = '青岛市', tz_name: str = 'Asia/Shanghai'):
-    """Zero-key free real-time weather + outdoor task impact advisor."""
+    """查询目标经纬度实时天气，并同步返回当前室外待办任务的受影响评估结果。"""
     _valid_tz(tz_name)
     try:
         live = fetch_open_meteo_live(lat=lat, lng=lng, city=city)
@@ -1532,6 +1546,7 @@ class ConfigureFreeProviderRequest(BaseModel):
 
 
 def _upsert_dotenv(updates: dict[str, str]) -> None:
+    """在仓库根目录 `.env` 文件中原地更新已有键或追加新键值，保留原有的注释行与顺序。"""
     env_path = Path(__file__).resolve().parents[2] / '.env'
     lines = env_path.read_text(encoding='utf-8').splitlines() if env_path.exists() else []
     remaining = dict(updates)
@@ -1567,6 +1582,7 @@ def list_free_providers():
 
 @router.post('/copilot/configure-provider')
 def configure_free_provider(body: ConfigureFreeProviderRequest):
+    """在线验证所选大模型或百度 `OCR` 密钥连通性，验证通过后更新当前进程环境变量并可选写入 `.env`。"""
     preset = FREE_AI_PROVIDERS[body.provider_id]
     updates: dict[str, str] = {}
 
@@ -1607,8 +1623,7 @@ def configure_free_provider(body: ConfigureFreeProviderRequest):
             updates['LLM_VISION_BASE_URL'] = base_url
             updates['LLM_VISION_API_KEY'] = body.api_key
         else:
-            # Text-only provider (e.g. DeepSeek): clear vision override unless user separately set one,
-            # so timetable import uses RapidOCR 2D Grid + DeepSeek LLM semantic refinement seamlessly.
+            # 切换为纯文本模型（如 `DeepSeek`）时清除旧视觉模型配置，使课表导入自动启用二维 `OCR` 网格加文本大模型管线
             os.environ.pop('LLM_VISION_MODEL', None)
             updates['LLM_VISION_MODEL'] = ''
 

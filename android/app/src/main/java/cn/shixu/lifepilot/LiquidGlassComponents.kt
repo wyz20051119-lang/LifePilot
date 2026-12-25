@@ -1,5 +1,11 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端基础视觉构件、矢量图标集、动态壁纸与自适应导航栏。
+ * 包含 `1.75px` 细线矢量图标、`Android 13+` `AGSL` 赛璐璐融球网点背景（低版本自动退回 `Canvas` 径向光斑）、
+ * 带硬边偏移投影的卡片修饰符，以及附带 `#1-147` 液态拖尾的侧边栏与底部悬浮导航栏。
+ */
+
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
@@ -54,7 +60,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Minimalist 1.75px hairline vector icons matching iOS SF Symbols / Web stroke precision.
+ * 与网页端笔触粗细对齐的 `1.75f` 细线圆角矢量图标集。
  */
 object LifePilotIcons {
     private fun hairlineIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
@@ -378,10 +384,9 @@ object LifePilotIcons {
 }
 
 /**
- * Sakuga Cel-Shaded Candy Metaballs + Living Manga Halftone AGSL Shader (Android 13–16 GPU).
- * Synchronized 100% with Web Option A:
- * - Metaballs field inspired by paper-design/shaders (Apache-2.0)
- * - Living Manga Halftone Dot Field inspired by atom63/halftone-animation (MIT)
+ * `Android 13+` `AGSL` 赛璐璐融球与动态漫画网点壁纸着色器（与网页端背景视觉保持一致）：
+ * - 融球场参考 `paper-design/shaders`（`Apache-2.0`）
+ * - 动态漫画网点矩阵参考 `atom63/halftone-animation`（`MIT` 协议）
  */
 private const val IOS_LIQUID_FLUID_AGSL = """
 uniform float2 resolution;
@@ -462,7 +467,7 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * Shared iOS 26 Liquid Glass OutlinedTextField colors for crystal-clear recessed glass wells.
+ * 统一工作台各表单 `OutlinedTextField` 在深浅色主题下的底色、描边与光标配色。
  */
 @Composable
 fun glassTextFieldColors(): TextFieldColors {
@@ -482,8 +487,7 @@ fun glassTextFieldColors(): TextFieldColors {
 }
 
 /**
- * Living iOS 26 GPU-accelerated fluid light canvas behind the entire workspace.
- * Uses native Android AGSL RuntimeShader on API 33+ (Android 13–16) with smooth Canvas fallback on older OS.
+ * 工作台全局动态背景：随当前激活分区平滑偏移背景光场重心，`API 33+` 启用 `AGSL` 着色器，旧版系统退回 `Canvas` 渐变绘制。
  */
 @Composable
 fun WorkspaceMeshBackground(
@@ -526,7 +530,7 @@ fun WorkspaceMeshBackground(
 }
 
 /**
- * Auth / Lock-screen style iOS 26 Fluid Light Field with slightly richer motion amplitude.
+ * 登录与引导页动态流体背景（运动速率较工作台略高）。
  */
 @Composable
 fun AuthFluidBackground(modifier: Modifier = Modifier) {
@@ -584,7 +588,7 @@ private fun LiquidFluidWallpaperCanvas(
             runtimeShader.setFloatUniform("intensity", intensity)
             drawRect(brush = shaderBrush)
 
-            // Drifting cel-shaded pop-art manga sparkles (✦ / ○ / △) matching Web Option A!
+            // 叠加 12 枚缓慢上浮的赛璐璐四角星、圆环与三角形装饰符号，与网页端背景保持一致
             val w = size.width
             val h = size.height
             val motifAlpha = if (glass.isDark) 0.42f else 0.62f
@@ -631,7 +635,7 @@ private fun LiquidFluidWallpaperCanvas(
             }
         }
     } else {
-        // Graceful Canvas fluid fallback for Android 8–12
+        // `Android 8–12` 设备不支持 `RuntimeShader` 时的 `Canvas` 径向光斑与丝带背景绘制
         val canvasBg by animateColorAsState(glass.paperCanvas, tween(420), label = "canvasBg")
         val orb1 by animateColorAsState(glass.meshOrbPrimary, tween(420), label = "orb1")
         val orb2 by animateColorAsState(glass.meshOrbSecondary, tween(420), label = "orb2")
@@ -690,11 +694,7 @@ private fun LiquidFluidWallpaperCanvas(
 }
 
 /**
- * Core iOS 26 Liquid Glass optical modifier:
- * - Translucent tinted glass body letting the fluid light canvas breathe through
- * - Upper-left convex lens specular sheen + lower-right optical caustic bounce
- * - Opposing-corner prismatic specular rim (10:30 & 4:30 carved crystal gleam)
- * - Soft inset top-edge meniscus highlight
+ * 赛璐璐卡片外观修饰符：绘制硬边薰衣草偏移投影、实色卡面、按压高亮染色与深色描边边框。
  */
 @Composable
 fun Modifier.iosLiquidGlassSurface(
@@ -714,14 +714,14 @@ fun Modifier.iosLiquidGlassSurface(
             val rPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
             val ox = shadowOffsetDp.toPx()
             val oy = (shadowOffsetDp + 1.dp).toPx()
-            // Signature Sakuga solid cel-shaded lavender offset drop shadow
+            // 硬边偏移色块投影
             drawRoundRect(
                 color = glass.shadowTint,
                 topLeft = Offset(ox, oy),
                 size = size,
                 cornerRadius = CornerRadius(rPx, rPx)
             )
-            // Crisp comic card fill
+            // 卡片主体填充
             drawRoundRect(
                 color = fillColor,
                 size = size,
@@ -735,7 +735,7 @@ fun Modifier.iosLiquidGlassSurface(
                 )
             }
             drawContent()
-            // Crisp comic ink outline
+            // 卡片外圈墨色描边
             drawRoundRect(
                 color = strokeColor,
                 size = size,
@@ -746,7 +746,7 @@ fun Modifier.iosLiquidGlassSurface(
 }
 
 /**
- * Core iOS 26 Liquid Glass panel.
+ * 通用赛璐璐圆角卡片容器。
  */
 @Composable
 fun GlassCard(
@@ -775,7 +775,7 @@ fun GlassCard(
 }
 
 /**
- * Circular cel-shaded icon button powered by #1-266 Impact Button VFX (anticipation ticks + impact burst).
+ * 圆形图标按钮，附带 `#1-266` 按下蓄力放射线与点击爆裂特效。
  */
 @Composable
 fun GlassIconCircleButton(
@@ -836,7 +836,7 @@ fun GlassIconCircleButton(
 }
 
 /**
- * #1-269 Slash Checkbox (斩击复选框): delegates directly to SakugaSlashCheckbox across the entire app!
+ * 全局复选框封装，统一委托给 `#1-269` 斩击复选框 `SakugaSlashCheckbox`。
  */
 @Composable
 fun GlassCircleCheckbox(
@@ -854,7 +854,7 @@ fun GlassCircleCheckbox(
 }
 
 /**
- * #1-266 Impact Button (冲击按钮): delegates directly to SakugaImpactButton across the entire app!
+ * 全局主操作按钮封装，统一委托给 `#1-266` 冲击按钮 `SakugaImpactButton`。
  */
 @Composable
 fun GlassPrimaryButton(
@@ -873,8 +873,7 @@ fun GlassPrimaryButton(
 }
 
 /**
- * #1-266 Impact Button (secondary variant): every secondary button across the app fires
- * anticipation ticks, cel-shaded squash-stretch rebound, and comic shards on release!
+ * 全局次级按钮封装，基于 `#1-266` 冲击按钮切换白底/深色卡面样式与轻快拟声词。
  */
 @Composable
 fun GlassSecondaryButton(
@@ -895,13 +894,13 @@ fun GlassSecondaryButton(
 }
 
 /**
- * Compact glass status/tag pill with crisp optical edge.
+ * 紧凑型状态与分类胶囊标签（支持 `"neutral"` | `"success"` | `"warning"` | `"accent"` 四种语义色）。
  */
 @Composable
 fun GlassBadge(
     text: String,
     modifier: Modifier = Modifier,
-    tone: String = "neutral" // "neutral" | "success" | "warning" | "accent"
+    tone: String = "neutral"
 ) {
     val glass = LocalGlassPalette.current
     val (bg, fg) = when (tone) {
@@ -928,7 +927,7 @@ fun GlassBadge(
 }
 
 /**
- * Standalone crystal glass brand signature pill (used on Auth screen & bootstrap).
+ * 独立品牌徽标胶囊（用于登录页右上角与启动加载页）。
  */
 @Composable
 fun BrandWordmark(
@@ -980,7 +979,7 @@ fun BrandWordmark(
 }
 
 /**
- * Floating iOS 26 Crystal Signature Pill + Living Optical AI Status Capsule.
+ * 宽屏工作台右上角悬浮品牌徽标、解析引擎状态指示灯与个人中心头像组合胶囊。
  */
 @Composable
 fun FloatingBrandSignaturePill(
@@ -1008,7 +1007,7 @@ fun FloatingBrandSignaturePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Living optical status pill
+        // 解析引擎在线状态胶囊
         Row(
             modifier = Modifier
                 .iosLiquidGlassSurface(
@@ -1035,7 +1034,7 @@ fun FloatingBrandSignaturePill(
             )
         }
 
-        // Main floating crystal signature capsule
+        // 头像与品牌标识主胶囊
         Row(
             modifier = Modifier
                 .iosLiquidGlassSurface(
@@ -1107,7 +1106,7 @@ fun FloatingBrandSignaturePill(
 }
 
 /**
- * 5-dot Wave Loader matching Web auth-wait-dots.
+ * 5 点波浪等待指示器，与网页端登录按钮加载动画对齐。
  */
 @Composable
 fun WaveLoadingDots(color: Color = Color.White, modifier: Modifier = Modifier) {
@@ -1141,7 +1140,7 @@ fun WaveLoadingDots(color: Color = Color.White, modifier: Modifier = Modifier) {
 }
 
 /**
- * #1-270 Storm Progress Bar (风暴进度条): delegates directly to SakugaStormProgress across the entire app!
+ * 全局进度条封装，统一委托给 `#1-270` 风暴进度条 `SakugaStormProgress`。
  */
 @Composable
 fun AnimatedGlassProgress(
@@ -1152,7 +1151,7 @@ fun AnimatedGlassProgress(
 }
 
 /**
- * iOS 26 Fluid Sliding Crystal Lens Segmented Control with elastic stretch.
+ * 带弹性滑块指示胶囊的分段切换控件。
  */
 @Composable
 fun GlassSegmentedSwitch(
@@ -1234,8 +1233,7 @@ data class SidebarToolAction(
 )
 
 /**
- * Unified single cel-shaded vertical sidebar capsule combining core navigation tabs (with #1-147 Gooey Trail)
- * and AI Copilot hairline tool entries inside one seamless container.
+ * 平板与桌面宽屏下的一体化纵向胶囊侧边栏，整合核心页面导航（含 `#1-147` 液态拖尾）与快捷协作工具入口。
  */
 @Composable
 fun GlassUnifiedSidebar(
@@ -1390,8 +1388,7 @@ fun GlassUnifiedSidebar(
 }
 
 /**
- * Secondary floating Liquid Glass AI Copilot tools capsule positioned below the main sidebar rail.
- * Keeps all core screens calm and uncluttered while making AI actions 1-tap away from anywhere.
+ * 独立纵向快捷协作工具胶囊栏。
  */
 @Composable
 fun GlassSidebarToolsRail(
@@ -1467,9 +1464,7 @@ fun GlassSidebarToolsRail(
 }
 
 /**
- * iOS 26 Liquid Glass Floating Dock with Gelatinous Morphing Crystal Lens Droplet:
- * - Full crystal capsule rail (`999.dp`) with double-rim optical specular reflection
- * - Active droplet lens glides on an underdamped spring AND stretches fluidly along travel axis!
+ * 手机端底部横向悬浮导航胶囊栏（亦支持纵向模式）：选中胶囊沿欠阻尼弹簧滑动，并在移动轴向上弹性拉伸。
  */
 @Composable
 fun GlassFloatingDock(
@@ -1493,7 +1488,7 @@ fun GlassFloatingDock(
             animationSpec = spring(dampingRatio = 0.62f, stiffness = 320f),
             label = "dockPillY"
         )
-        // Fluid liquid surface-tension stretch while moving between slots
+        // 跨槽位滑动过程中按剩余距离比例产生拉伸形变
         val travelStretch = (abs((pillOffsetY - targetY).value) / step.value).coerceIn(0f, 1f)
 
         Box(
@@ -1507,7 +1502,7 @@ fun GlassFloatingDock(
                 .width(66.dp)
         ) {
             if (activeIndex >= 0) {
-                // #1-147 Gooey Trail droplet following behind the active sakura capsule
+                // `#1-147` 滞后跟随在选中胶囊后方的液态拖尾水滴
                 SakugaGooeyTrailLayer(
                     leadOffsetDp = pillOffsetY,
                     targetOffsetDp = targetY,

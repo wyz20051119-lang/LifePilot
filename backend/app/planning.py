@@ -1,3 +1,4 @@
+"""固定日程管理、排程方案生成与双策略确认（保留原安排与全局重排）及 `.ics` 日历导出接口。"""
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -76,10 +77,12 @@ class EventPatch(BaseModel):
 
 
 def lock(conn):
+    """获取当前事务级 `PostgreSQL` 咨询锁，串行化固定日程修改与排程状态切换。"""
     conn.execute('SELECT pg_advisory_xact_lock(%s)', (PLANNING_LOCK,))
 
 
 def snapshot(conn, settings):
+    """加共享锁读取待排任务与区间内固定日程并计算 `SHA-256` 摘要，用于校验方案是否因数据变更而过期。"""
     conn.execute('LOCK TABLE tasks, fixed_events IN SHARE MODE')
     tasks = [dict(id=str(row['id']), **row['data']) for row in conn.execute('SELECT id,data FROM tasks ORDER BY id')]
     buffer = timedelta(minutes=settings['buffer_minutes'])
@@ -117,6 +120,7 @@ def init_plan_change_tables(conn):
 
 
 def record_plan_change(conn, plan_id, trigger: str, reason: str, before_items: list[dict], after_items: list[dict], confirmed: bool = True):
+    """比对变更前后的排程条目，统计保留、移动、新增与移除的任务明细并写入 `plan_changes` 历史表。"""
     init_plan_change_tables(conn)
     before_by_id = {str(it.get('task_id')): it for it in (before_items or []) if it.get('task_id')}
     after_by_id = {str(it.get('task_id')): it for it in (after_items or []) if it.get('task_id')}
@@ -177,6 +181,7 @@ def current(conn):
 
 
 def propose(conn, settings, base=None):
+    """生成新的草稿排程方案；若存在已确认基准方案且全局重排结果有差异，则同时保存稳妥微调与全局重排两套备选。"""
     if time(settings['end_at']) <= datetime.now(timezone.utc):
         raise HTTPException(422, '安排区间已经结束，请选择新的时间范围')
     tasks, events, digest = snapshot(conn, settings)
@@ -202,6 +207,7 @@ def list_events():
 
 
 def save_event(body, event_id=None, create_id=None):
+    """新增或修改固定日程，支持按 `Idempotency-Key` 幂等重放，并阻止与既有固定日程时段重叠的写入。"""
     with connect() as conn:
         lock(conn)
         if create_id:
@@ -234,6 +240,7 @@ def create_event(body: EventInput, idempotency_key: UUID | None = Header(default
 
 @router.get('/calendar/export')
 def export_calendar(start_at: AwareDatetime, end_at: AwareDatetime):
+    """将指定区间（最长 31 天）内的固定日程与最新未过期的已确认计划合并导出为 `.ics` 日历文件。"""
     if not timedelta() < end_at - start_at <= timedelta(days=31):
         raise HTTPException(422, '导出时间范围须大于零且不超过31天')
     with connect() as conn:
@@ -328,6 +335,7 @@ def replan(plan_id: UUID):
 
 @router.post('/plans/{plan_id}/confirm')
 def confirm_plan(plan_id: UUID, body: ConfirmChoice | None = None):
+    """确认草稿排程方案：核对基准计划版本、数据快照摘要及起始时间有效性后设为生效，并记录变更审计。"""
     with connect() as conn:
         lock(conn)
         row = get_plan(conn, plan_id)

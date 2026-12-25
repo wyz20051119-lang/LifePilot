@@ -1,3 +1,8 @@
+/*
+ * 网页端主应用控制器与单页路由协调中心。
+ * 统一管理会话鉴权、工作台全局状态、`URL` 历史同步、带超时控制的接口请求、收集箱截图前端压缩、
+ * 候选任务核对与冲突检测、生活计划双策略对比，以及助手、地图规划和 `Ctrl+K` 指令面板的装配。
+ */
 import { todayPage, calendarPage, dayKey, shiftDay, weekStartFor, taskMatchesStatus, installTimelineDatePicker } from './workspace.js';
 import { showAuthFluid } from './auth-fluid.js';
 import { showHomeScene } from './home-scene.js';
@@ -8,6 +13,7 @@ import { createWebCopilot } from './sakuga-copilot.js';
 import { createWebAssistant } from './sakuga-assistant.js';
 import { createMapPlanner } from './map-planning.js';
 import { createCommandPalette } from './command-palette.js';
+import { createRhythmGuardrails } from './rhythm-guardrails.js';
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#delete-dialog');
 const unsavedDialog = document.querySelector('#unsaved-dialog');
@@ -16,6 +22,7 @@ const eventDialog = document.querySelector('#event-dialog');
 const timelineDateDialog = document.querySelector('#timeline-date-dialog');
 const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// 跨标签页广播登出事件；全局 `state` 汇总连接态、当前视图、待办/来源/日程/计划数据及未保存表单草稿与初始快照
 const accountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lifepilot-account') : null;
 const state = {
   settings: readWorkspaceSettings(),
@@ -36,6 +43,7 @@ let copilot;
 let assistant;
 let mapPlanner;
 let commandPalette;
+let rhythmGuardrails;
 
 const paths = {
   today: '<path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/>',
@@ -86,6 +94,7 @@ const localInput = value => {
   return `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}`;
 };
 
+// 统一封装后端 `JSON`/二进制请求：借助 `AbortController` 控制超时（识图与对话 `65s`、常规接口 `30s`），并在 `401` 时自动清理登录态
 async function api(path, method = 'GET', body, idempotencyKey, asFile = false) {
   let response;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -120,6 +129,7 @@ async function api(path, method = 'GET', body, idempotencyKey, asFile = false) {
   return response.status === 204 ? null : asFile ? response.blob() : response.json();
 }
 
+// 重绘前记录当前焦点元素的选择器与序号，供整页更新或关闭弹窗后恢复键盘焦点
 const editorOpeners = new Map();
 function focusTarget(element = document.activeElement) {
   let selector = element?.id ? `#${CSS.escape(element.id)}` : '';
@@ -152,7 +162,7 @@ function setNotice(message, { persistent = false } = {}) {
   clearTimeout(noticeTimer);
   state.notice = message;
   if (!message) {
-    // Leave the active form, its focus, and the user's draft in place.
+    // 仅移除提示横幅节点，不触发全页重绘，保留当前正在输入的表单焦点与草稿内容
     root.querySelector('.notice')?.remove();
   } else if (!persistent) {
     const wait = noticeLifetime - (reducedMotion.matches ? 0 : noticeExitDuration);
@@ -177,6 +187,7 @@ function dismissNotice() {
   exit.finished.then(remove, remove);
 }
 
+// 串行执行异步交互动作：锁定 `state.busy`、捕获异常并保存重试闭包，登录态切换时衔接视图过渡动画
 async function run(action, retry = true, { accessHandoff = false } = {}) {
   if (state.busy) return;
   const focus = focusTarget(), page = state.page, connected = state.connected;
@@ -205,6 +216,7 @@ async function load() {
   state.sources = sources;
   if (health) state.health = health;
   await loadPlans();
+  rhythmGuardrails?.refresh(true);
 }
 
 function buildRouteUrl() {
@@ -229,6 +241,7 @@ function syncUrl(mode = 'push') {
   else history.pushState({ page: state.page }, '', target);
 }
 
+// 比对任务详情草稿或个人资料草稿与初始快照的差异，离开页面或后退前如有未保存改动则弹出确认框拦截
 function hasUnsavedChanges() {
   if (!state.connected) return false;
   if (state.page === 'detail' && state.taskDraft && state.taskBaseline) {
@@ -398,7 +411,8 @@ function navigation() {
   const tools = [
     ['open-disruption', '突发重排', 'bolt'],
     ['open-focus', '沉浸专注', 'focus'],
-    ['open-timetable', '拍课表', 'scan']
+    ['open-timetable', '拍课表', 'scan'],
+    ['open-rhythm', '节奏边界', 'shield']
   ];
   return `<div class="sakuga-unified-sidebar"><nav class="home-dock" aria-label="主要导航与快捷工具"><span class="home-dock-selection" aria-hidden="true" hidden></span>${items.map(([page, label, name]) =>
     `<button type="button" class="home-dock-item" data-action="nav" data-page="${page}" aria-label="${label}"><span class="home-dock-glyph">${icon(name, 21)}</span><span class="home-dock-label" aria-hidden="true">${label}</span></button>`
@@ -419,7 +433,7 @@ function heading(title, subtitle, action = '') {
 }
 
 function guide() {
-  // #1-172 Searching Orb + #1-249 Action Node Cards with fanned-out colorful action pills
+  // `#1-172` 搜索思考球与 `#1-249` 四步使用引导卡（悬停或点击展开快捷操作按钮）
   return `<div class="rail-section">
     <div class="sakuga-rail-head">
       <div><h2>从碎片，到事务</h2><p class="rail-description">悬停卡片可快捷操作</p></div>
@@ -452,7 +466,7 @@ function tasksList(now = new Date()) {
     <button type="button" class="check-button ${task.status === 'done' ? 'checked' : ''}" data-action="toggle" data-id="${task.id}" aria-label="${task.status === 'done' ? '恢复待办' : '标记完成'}：${esc(task.title)}" aria-pressed="${task.status === 'done'}" ${disabled()}>${task.status === 'done' ? icon('check', 15) : ''}</button>
     <button type="button" class="task-open" data-action="task" data-id="${task.id}" aria-label="查看任务：${esc(task.title)}" ${disabled()}><div class="task-title-line"><span class="task-title">${esc(task.title)}</span>${task.priority === 'high' ? '<span class="tag warning">高优先级</span>' : task.status === 'postponed' ? '<span class="tag warning">已延期</span>' : ''}</div>
       <span class="task-meta"><span class="${taskMatchesStatus(task, 'overdue', now) ? 'overdue' : ''}">${icon('calendar', 14)}${esc(date(task.deadline))}</span><span>${icon('location', 14)}${esc(task.location || '未填地点')}</span><span>${icon('clock', 14)}${task.duration_minutes ? `${task.duration_minutes} 分钟` : '未填耗时'}</span></span><span class="task-labels">${(task.tags || []).map(tag => `<span>${esc(tag)}</span>`).join('')}</span>
-    </button>${task.location ? `<button type="button" class="map-inline-locate" data-action="locate-map" data-id="${task.id}" aria-label="在地图中定位：${esc(task.title)}" title="在地图中定位" ${disabled()}>${icon('location', 13)}定位</button>` : ''}<span class="task-chevron">${icon('arrow', 16)}</span></article>`).join('')}</div>` : `<div class="panel">${empty(state.search || state.filter !== 'all' ? '没找到相关任务' : '还没有待办', state.search || state.filter !== 'all' ? '换个词或筛选条件试试。' : '把消息丢进收集箱，确认后就会出现在这里。', state.search || state.filter !== 'all' ? '' : `<button type="button" class="button secondary" data-action="new">${icon('plus', 16)}添加第一条信息</button>`)}</div>`;
+    </button>${rhythmGuardrails ? rhythmGuardrails.renderServiceActionBar(task, { taskId: task.id }) : ''}${task.location ? `<button type="button" class="map-inline-locate" data-action="locate-map" data-id="${task.id}" aria-label="在地图中定位：${esc(task.title)}" title="在地图中定位" ${disabled()}>${icon('location', 13)}定位</button>` : ''}<span class="task-chevron">${icon('arrow', 16)}</span></article>`).join('')}</div>` : `<div class="panel">${empty(state.search || state.filter !== 'all' ? '没找到相关任务' : '还没有待办', state.search || state.filter !== 'all' ? '换个词或筛选条件试试。' : '把消息丢进收集箱，确认后就会出现在这里。', state.search || state.filter !== 'all' ? '' : `<button type="button" class="button secondary" data-action="new">${icon('plus', 16)}添加第一条信息</button>`)}</div>`;
 }
 
 function tagFilterDropdown() {
@@ -501,7 +515,7 @@ function inboxPage() {
       : state.health?.llm_configured
         ? '当前模型暂不支持识图，提交后可对着截图核对'
         : '当前为离线模式，提交后可对着截图核对';
-  return `${heading('信息收集箱', '')}<canvas class="sakuga-marquee-canvas" data-sakuga-marquee data-items="脑子说记住了，其实是骗你的|群消息 99+？直接糊进来让 AI 帮你翻|取件码截图丢过来，告别驿站原地翻相册|快递、还书、打印一趟顺路打包带走|突发加课别慌，一键救场保住睡眠|先丢收集箱，待办落不落单全凭你发落" aria-hidden="true"></canvas><div class="content-grid"><div class="content-main"><form id="source-form" autocomplete="off" class="panel panel-padding composer"><div class="composer-heading">${icon('inbox', 20)}<h2><label for="source-text">生活信息</label></h2></div><textarea class="field-input" id="source-text" name="text" maxlength="10000" placeholder="输入或粘贴生活信息" ${disabled()}>${esc(state.draft)}</textarea>${state.draftImage ? `<div class="image-attachment"><img src="${state.draftImage.previewUrl}" alt="待识别截图预览"><div class="image-attachment-meta"><strong>${esc(state.draftImage.name)}</strong><small>${imgHint}</small></div><button type="button" class="text-button danger-text" data-action="clear-image" ${disabled()}>移除截图</button></div>` : ''}<div class="composer-bottom"><div class="composer-help"><span id="draft-counter">${state.draft.length} / 10000</span><input type="file" id="source-image-input" accept="image/png,image/jpeg,image/webp" hidden><button class="text-button" type="button" data-action="pick-image" ${disabled()}>${icon('image', 15)}上传截图</button><button class="text-button" type="button" data-action="example" ${disabled()}>试填一条示例</button></div><button type="submit" class="button" ${disabled()}>提取候选任务${icon('arrow', 16)}</button></div></form>
+  return `${heading('信息收集箱', '')}<canvas class="sakuga-marquee-canvas" data-sakuga-marquee data-items="脑子说记住了，其实是骗你的|群消息 99+？直接糊进来让 AI 帮你翻|取件码截图丢过来，告别驿站原地翻相册|快递、还书、打印一趟顺路打包带走|突发加课别慌，一键救场保住睡眠|先丢收集箱，待办落不落单全凭你发落" aria-hidden="true"></canvas><div class="content-grid"><div class="content-main"><form id="source-form" autocomplete="off" class="panel panel-padding composer"><div class="composer-heading">${icon('inbox', 20)}<h2><label for="source-text">生活信息</label></h2></div>${rhythmGuardrails ? rhythmGuardrails.renderInboxDiscoveryStrip() : ''}<textarea class="field-input" id="source-text" name="text" maxlength="10000" placeholder="输入或粘贴生活信息" ${disabled()}>${esc(state.draft)}</textarea>${state.draftImage ? `<div class="image-attachment"><img src="${state.draftImage.previewUrl}" alt="待识别截图预览"><div class="image-attachment-meta"><strong>${esc(state.draftImage.name)}</strong><small>${imgHint}</small></div><button type="button" class="text-button danger-text" data-action="clear-image" ${disabled()}>移除截图</button></div>` : ''}<div class="composer-bottom"><div class="composer-help"><span id="draft-counter">${state.draft.length} / 10000</span><input type="file" id="source-image-input" accept="image/png,image/jpeg,image/webp" hidden><button class="text-button" type="button" data-action="pick-image" ${disabled()}>${icon('image', 15)}上传截图</button><button class="text-button" type="button" data-action="example" ${disabled()}>试填一条示例</button></div><button type="submit" class="button" ${disabled()}>提取候选任务${icon('arrow', 16)}</button></div></form>
     <div class="section-heading"><h2>已收集的信息</h2><small>${state.sources.length} 条来源</small></div><div class="panel">${state.sources.length ? state.sources.map(sourceRow).join('') : empty('收集箱还是空的', '贴段文字或传张截图进来，这里不会读取你的其他应用。')}</div></div>${rail()}</div>`;
 }
 
@@ -576,6 +590,7 @@ function reviewPage() {
     return `<form class="panel panel-padding candidate candidate-compact" data-candidate="${index}">
       <div class="candidate-heading"><h2>候选 ${index + 1}</h2><div class="candidate-badges">${ungroundedTag}<span class="tag warning">待确认</span></div></div>
       ${candidate.evidence ? `<p class="review-evidence-line"><span>依据</span>${esc(candidate.evidence)}</p>` : ''}
+      ${rhythmGuardrails ? rhythmGuardrails.renderServiceActionBar(candidate) : ''}
       ${qHtml ? `<div class="key-questions key-questions-compact" data-questions>${qHtml}</div>` : '<div data-questions hidden></div>'}
       ${reviewFields(draft, `candidate-${index}`, false, updateControls(candidate, draft, index))}
       <div data-update-preview>${updatePreview(draft)}</div>
@@ -626,7 +641,7 @@ function detailPage() {
   const subtasks = task.subtasks || [];
   const subDone = subtasks.filter(s => s.done).length;
   const subRatio = subtasks.length ? subDone / subtasks.length : 0;
-  return `<button type="button" class="text-button back-button" data-action="nav" data-page="tasks" ${disabled()}>${icon('back', 16)}返回我的任务</button>${heading(task.title, '')}<div class="content-grid"><div class="content-main"><div class="panel panel-padding"><h2>任务详情</h2><div class="detail-status"><span class="tag ${task.status === 'done' ? 'success' : task.status === 'postponed' ? 'warning' : ''}">${statusLabel(task.status)}</span></div><form id="task-form" autocomplete="off">${fields(state.taskDraft || task, 'task')}<div class="form-footer"><button class="button" type="submit" ${disabled()}>保存修改</button></div></form>
+  return `<button type="button" class="text-button back-button" data-action="nav" data-page="tasks" ${disabled()}>${icon('back', 16)}返回我的任务</button>${heading(task.title, '')}<div class="content-grid"><div class="content-main"><div class="panel panel-padding"><h2>任务详情</h2><div class="detail-status"><span class="tag ${task.status === 'done' ? 'success' : task.status === 'postponed' ? 'warning' : ''}">${statusLabel(task.status)}</span></div>${rhythmGuardrails ? rhythmGuardrails.renderServiceActionBar(task, { taskId: task.id }) : ''}<form id="task-form" autocomplete="off">${fields(state.taskDraft || task, 'task')}<div class="form-footer"><button class="button" type="submit" ${disabled()}>保存修改</button></div></form>
     <div class="detail-actions"><button class="button secondary" type="button" data-action="toggle" data-id="${task.id}" ${disabled()}>${icon('check', 16)}${task.status === 'done' ? '恢复待办' : '标记完成'}</button><button class="button secondary" type="button" data-action="postpone" data-id="${task.id}" ${disabled()}>标记延期</button><button class="button secondary" type="button" data-action="start-focus-task" data-id="${task.id}" ${disabled()}>${icon('focus', 15)}开始专注</button>${task.location ? `<button class="button secondary" type="button" data-action="locate-map" data-id="${task.id}" ${disabled()}>${icon('location', 15)}地图定位</button>` : ''}<button class="text-button" type="button" data-action="source" data-id="${task.source_id}" ${disabled()}>查看原始来源${icon('arrow', 15)}</button></div><div class="detail-delete"><button type="button" class="text-button danger-text" data-action="delete-task" data-id="${task.id}" ${disabled()}>删除这项任务</button></div></div>
     <section class="panel panel-padding planning-section">
       <div class="section-heading"><div><h2>微步骤清单</h2><small>${subtasks.length ? `已完成 ${subDone} / ${subtasks.length} 步` : '把大任务拆成 3–5 步，专注时能顺手勾掉'}</small></div><button type="button" class="button secondary" data-action="breakdown-task" data-id="${task.id}" ${disabled()}>${subtasks.length ? '重新拆解' : '✦ AI 拆解步骤'}</button></div>
@@ -693,6 +708,7 @@ function profilePage() {
             <label class="preference-row">在周日历显示已完成的安排<input type="checkbox" role="switch" name="showCompleted" ${state.settings.showCompleted ? 'checked' : ''} ${!state.settings.showTasks ? 'disabled' : disabled()}></label>
           </div>
         </section>
+        ${rhythmGuardrails ? rhythmGuardrails.renderProfileGuardrailsCard() : ''}
         <section class="panel panel-padding" aria-labelledby="profile-security"><h2 id="profile-security">账号安全</h2>
           <form id="password-form"><div class="form-grid">
             <div class="field full"><label for="current-password">当前密码</label><input class="field-input" id="current-password" name="current_password" type="password" required maxlength="128" autocomplete="current-password" ${disabled()}></div>
@@ -853,10 +869,15 @@ function openEvent(id, day = dayKey(new Date())) {
   eventDialog.showModal(); renderEditors(); eventDialog.querySelector('[name="title"]').focus();
 }
 
-const workspaceContext = () => ({ state, esc, icon, disabled, heading, date, assistantMarkup: assistant ? assistant.renderPanelMarkup() : '' });
+const workspaceContext = () => ({
+  state, esc, icon, disabled, heading, date,
+  assistantMarkup: assistant ? assistant.renderPanelMarkup() : '',
+  rhythmHubMarkup: rhythmGuardrails ? rhythmGuardrails.renderTodayHub() : ''
+});
 
 const planDate = value => new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
 const slot = item => item ? `${planDate(item.start_at)} — ${planDate(item.end_at)}` : '无安排';
+// 渲染生活计划卡片：支持在“保留原序”与“全局重排”两种方案间切换对比，展示顺路连办节省的缓冲分钟与未排入原因
 function planCard(plan, kind) {
   if (!plan) return '';
   const proposal = kind === 'proposal';
@@ -932,6 +953,7 @@ function breadcrumb() {
   </nav>`;
 }
 
+// 全站主渲染入口：同步深浅色主题、最小化复用外层骨架更新主内容区、驱动进度条风暴特效，并按需挂载或销毁高德地图实例
 function render() {
   const focus = focusTarget();
   const priorProgress = root.querySelector('.review-progress')?.dataset;
@@ -1006,6 +1028,7 @@ function readFields(form) {
     deadlineLocal: form.elements.deadline.value, originalDeadline: form.elements.deadline.dataset.original,
     duration_minutes: form.elements.duration_minutes.value === '' ? null : Number(form.elements.duration_minutes.value), priority: form.elements.priority.value };
 }
+// 构造任务提交数据：若用户未改动日期输入框的字符串，则沿用原始 `ISO-8601` 时间戳以保留秒级精度与原始时区偏移
 function payload(draft, requireTitle = true) {
   const { deadlineLocal, originalDeadline, updateTaskId, updateRevision, updateFields, tagsLocal, ...rest } = draft;
   if (requireTitle && !rest.title) throw new Error('请填写任务名称，名称不能只有空格。');
@@ -1585,6 +1608,7 @@ document.addEventListener('click', event => {
   else if (action === 'open-disruption') copilot.openModal('disruption');
   else if (action === 'open-focus') copilot.openModal('focus');
   else if (action === 'open-timetable') copilot.openModal('timetable');
+  else if (action === 'open-rhythm') rhythmGuardrails?.openModal(button.dataset.tab || 'review');
   else if (action === 'start-focus-task') {
     const task = state.tasks.find(t => t.id === id);
     if (task) copilot.startFocus({ taskId: task.id, title: task.title, plannedMinutes: task.duration_minutes || 25 });
@@ -1626,6 +1650,7 @@ document.addEventListener('click', event => {
   }
 });
 
+// 校验并读取收集箱上传或剪贴板粘贴的截图：体积超过 `1.2MB` 时在前端等比缩放到长边 `1600px` 并转为 `JPEG`（上限 `5MB`）
 async function attachImageFile(file) {
   if (!file) return;
   const allowed = ['image/jpeg', 'image/png', 'image/webp'];
@@ -1803,8 +1828,11 @@ mapPlanner = createMapPlanner({
   openTask: id => guardNavigation(() => run(() => openTask(id)))
 });
 mapPlanner.installAutocomplete();
+rhythmGuardrails = createRhythmGuardrails({
+  api, state, load, loadPlans, show, setNotice, render, copilot, mapPlanner, timezone
+});
 commandPalette = createCommandPalette({
-  api, state, show, openQuick, copilot, assistant, mapPlanner, timezone, load, setNotice, render,
+  api, state, show, openQuick, copilot, assistant, mapPlanner, rhythmGuardrails, timezone, load, setNotice, render,
   openTask: id => guardNavigation(() => run(() => openTask(id))),
   toggleTheme: () => {
     state.settings.dark = !state.settings.dark;

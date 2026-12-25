@@ -1,3 +1,4 @@
+"""本机单用户工作空间账号认证、会话 `Cookie` 管理与接口鉴权依赖。"""
 import hashlib
 import hmac
 import os
@@ -31,6 +32,7 @@ class Login(BaseModel):
 
 
 class Setup(Login):
+    """首次初始化本机账号请求体，需提供原环境变量访问密钥完成身份确认。"""
     password: NewPassword
     setup_key: Annotated[str, StringConstraints(min_length=1, max_length=512)]
 
@@ -56,6 +58,7 @@ class PasswordChange(BaseModel):
 
 
 def init_account_tables(conn):
+    """初始化单行约束的本机账号表（固定 `id = 1`）与会话令牌哈希表。"""
     conn.execute('''CREATE TABLE IF NOT EXISTS workspace_account (
         id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1), username TEXT NOT NULL,
         display_name TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '',
@@ -66,6 +69,7 @@ def init_account_tables(conn):
 
 
 def password_hash(password, salt):
+    """使用 `scrypt` 算法派生 32 字节密码哈希，提高离线暴力破解成本。"""
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024**2, dklen=32)
 
 
@@ -75,7 +79,8 @@ _failures = {name: deque() for name in ('setup', 'login', 'password')}
 
 @contextmanager
 def credential_attempt(kind):
-    # The local server has one owner and one worker. Limit hash concurrency and failed attempts there.
+    """串行化凭据哈希校验并统计近 60 秒失败次数，连续失败达 8 次时返回 `429` 限流。"""
+    # 本机服务面向单用户单工作进程设计，通过非阻塞锁限制并发 `scrypt` 计算与密码猜解
     if not _credential_lock.acquire(blocking=False):
         raise HTTPException(429, '正在验证另一项操作，请稍后再试。')
     failures = _failures[kind]
@@ -98,6 +103,7 @@ def credential_attempt(kind):
 
 
 def same_origin(request):
+    """校验浏览器写请求的 `Origin` 头与当前服务地址同源，阻止跨站请求伪造。"""
     origin = request.headers.get('origin')
     expected = f'{request.url.scheme}://{request.url.netloc}'
     if origin is not None and origin != expected:
@@ -114,6 +120,7 @@ def session_hash(request):
 
 
 def session_account(conn, request):
+    """根据请求 `Cookie` 中的会话令牌摘要查询未过期的账号记录。"""
     digest = session_hash(request)
     if digest is None:
         return None
@@ -134,6 +141,7 @@ def valid_api_key(value):
 
 
 def authorize(request: Request, x_api_key: str = Header(default='')):
+    """工作空间统一鉴权：优先按常量时间校验 `X-API-Key`，未携带密钥时校验同源头与浏览器登录会话。"""
     if x_api_key:
         if not valid_api_key(x_api_key):
             raise HTTPException(401, '访问密钥不正确，请检查客户端配置')
@@ -151,6 +159,7 @@ def profile(account):
 
 
 def start_session(conn, request, response):
+    """清理过期会话记录，写入有效期 1 天的新令牌摘要并设置 `HttpOnly` 同站 `Cookie`。"""
     token = secrets.token_urlsafe(32)
     conn.execute('DELETE FROM workspace_sessions WHERE expires_at <= now()')
     conn.execute("INSERT INTO workspace_sessions (token_hash, expires_at) VALUES (%s, now() + interval '1 day')", (token_hash(token),))
@@ -167,6 +176,7 @@ def session(request: Request):
 
 @router.post('/setup', status_code=201)
 def setup(body: Setup, request: Request, response: Response):
+    """首次创建本机唯一管理账号，校验旧访问密钥成功后直接开启登录会话。"""
     same_origin(request)
     with credential_attempt('setup'), connect() as conn:
         if conn.execute('SELECT 1 FROM workspace_account').fetchone():
@@ -185,6 +195,7 @@ def setup(body: Setup, request: Request, response: Response):
 
 @router.post('/login')
 def login(body: Login, request: Request, response: Response):
+    """校验用户名与密码哈希，登录成功后销毁旧会话令牌并签发新会话。"""
     same_origin(request)
     with credential_attempt('login'), connect() as conn:
         account = conn.execute('SELECT * FROM workspace_account WHERE id = 1 FOR UPDATE').fetchone()
@@ -211,6 +222,7 @@ def update_profile(body: ProfileUpdate, request: Request):
 
 @router.post('/password', status_code=204)
 def change_password(body: PasswordChange, request: Request, response: Response):
+    """验证当前密码后轮换新随机盐与密码哈希，同时清空所有旧会话并重新签发当前会话。"""
     same_origin(request)
     with connect() as conn:
         require_account(conn, request)

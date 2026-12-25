@@ -1,3 +1,7 @@
+/*
+ * 工作台日期换算工具、无障碍月历选择器、今日总览视图与周日历视图模板。
+ * 统一以当地中午 `12:00` 构造日期对象，规避夏令时或跨时区午夜偏移导致的日期错位。
+ */
 export const dayKey = value => {
   const date = new Date(value);
   return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -22,6 +26,7 @@ const clock = value => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-di
 const timeLabel = (value, day) => `${dayKey(value) === day ? '' : new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(new Date(value)) + ' '}${clock(value)}`;
 const friendlyDay = day => new Date(`${day}T12:00`).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
+// 初始化时间线月历弹窗：支持网格点击、方向键与 `PageUp`/`PageDown` 跨月导航以及 8 位数字快捷输入
 export function installTimelineDatePicker(dialog, icon, selectDay) {
   dialog.innerHTML = `<header class="editor-heading"><h2 id="timeline-date-title">查看日期</h2><button type="button" class="icon-button" aria-label="关闭日期选择器" data-close>${icon('close')}</button></header>
     <div class="date-month-bar"><button type="button" class="icon-button" aria-label="上个月" data-month="-1">${icon('arrow', 17)}</button><strong id="timeline-month" aria-live="polite"></strong><button type="button" class="icon-button" aria-label="下个月" data-month="1">${icon('arrow', 17)}</button></div>
@@ -50,6 +55,7 @@ export function installTimelineDatePicker(dialog, icon, selectDay) {
     if (focus) grid.querySelector('[tabindex="0"]').focus({ preventScroll: true });
   }
 
+  // 先将日期置为 `1` 号再切到目标月末，防止从 `31` 号切到小月时月份溢出跨月
   function moveMonth(day, offset) {
     const date = new Date(`${day}T12:00`);
     const ordinal = date.getDate();
@@ -103,6 +109,7 @@ export function installTimelineDatePicker(dialog, icon, selectDay) {
   };
 }
 
+// 合并指定日期 `[00:00, 24:00)` 内重叠的固定日程与已确认计划任务，并按开始时间升序排列
 function entries(state, day) {
   const start = new Date(`${day}T00:00`), end = new Date(`${shiftDay(day, 1)}T00:00`);
   const overlaps = item => new Date(item.start_at) < end && new Date(item.end_at) > start;
@@ -112,7 +119,8 @@ function entries(state, day) {
   return [...fixed, ...tasks].sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
 }
 
-export function todayPage({ state, esc, icon, disabled, date, assistantMarkup = '' }) {
+// 渲染今日总览页：汇总待办、逾期与跨午夜截断后的当日已排时长，并按用户自定义顺序展示前 4 项优先任务
+export function todayPage({ state, esc, icon, disabled, date, assistantMarkup = '', rhythmHubMarkup = '' }) {
   const day = state.todayDay, now = new Date(), schedule = entries(state, day);
   const pending = state.tasks.filter(t => taskMatchesStatus(t, 'pending', now));
   const completed = state.tasks.filter(t => t.completed_at && dayKey(t.completed_at) === day).length;
@@ -124,7 +132,7 @@ export function todayPage({ state, esc, icon, disabled, date, assistantMarkup = 
   const plannedMinutes = schedule.filter(t => t.kind === 'task' && !t.done).reduce((sum, t) => sum + (Math.min(new Date(t.end_at).getTime(), dayEnd) - Math.max(new Date(t.start_at).getTime(), dayStart)) / 60000, 0);
   const dayTotal = pending.length + completed;
   const dayRatio = dayTotal ? completed / dayTotal : 0;
-  return `${assistantMarkup}<div class="daily-layout"><section class="today-hero panel" aria-labelledby="today-title">
+  return `${assistantMarkup}${rhythmHubMarkup}<div class="daily-layout"><section class="today-hero panel" aria-labelledby="today-title">
     <div class="home-overview-head">
       <div><h1 id="today-title">${day === dayKey(now) ? '今天的安排' : `${friendlyDay(day)}的安排`}</h1><p><time datetime="${day}">${friendlyDay(day)}</time>${schedule.length ? ` · 已排待办约 ${Math.round(plannedMinutes)} 分钟` : ''}</p></div>
       <div class="home-overview-actions">
@@ -153,6 +161,7 @@ export function todayPage({ state, esc, icon, disabled, date, assistantMarkup = 
     `;
 }
 
+// 渲染周日历页：按周一至周日分栏展示固定日程、已排任务与当日仅截止未排程事项
 export function calendarPage({ state, esc, icon, disabled, heading }) {
   const days = weekDays(state.weekStart), today = dayKey(new Date());
   const caption = `${friendlyDay(days[0])} — ${friendlyDay(days[6])}`;

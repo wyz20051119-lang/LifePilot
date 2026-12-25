@@ -1,4 +1,4 @@
-"""High-performance pluggable OCR engine (Baidu Cloud Free-Tier Location OCR / In-Memory RapidOCR / WinRT / Tesseract)."""
+"""可插拔多引擎 `OCR` 模块，支持百度云含位置版 `OCR`、内存 `RapidOCR`、`Windows` `WinRT` 与 `Tesseract`。"""
 from __future__ import annotations
 
 import base64
@@ -51,7 +51,7 @@ def _shared_http_client() -> httpx.Client:
 
 
 def normalize_ocr_text(raw: str) -> str:
-    """Clean CJK inter-character spaces, full-width digits, and common timetable OCR typos."""
+    """清理汉字间多余空格、转换全角数字，并修正课表 `OCR` 常见的形近字误识。"""
     if not raw:
         return ''
     cleaned_lines: list[str] = []
@@ -64,7 +64,7 @@ def normalize_ocr_text(raw: str) -> str:
         text = _CJK_PUNCT_SPACE_RIGHT_RE.sub('', text)
         text = _DIGIT_CN_ONE_HYPHEN_RE.sub('-', text)
         text = _DIGIT_COLON_RE.sub(':', text)
-        # Common timetable OCR character confusions
+        # 修正课表截图中常见的星期与首节编号形近字误识
         text = text.replace('呈期', '星期').replace('星明', '星期').replace('礼拜', '星期')
         text = re.sub(r'(?<=第)[lI|](?=[-–~]\d)', '1', text)
         text = re.sub(r'^[lI|](?=[-–~]\d\s*节)', '1', text)
@@ -79,11 +79,15 @@ def _ocr_enabled_by_env() -> bool:
 
 
 def is_baidu_ocr_configured() -> bool:
+    from .rhythm import is_local_only_privacy_enabled
+    if is_local_only_privacy_enabled():
+        return False
     return bool(os.environ.get('BAIDU_OCR_API_KEY', '').strip() and os.environ.get('BAIDU_OCR_SECRET_KEY', '').strip())
 
 
 @lru_cache(maxsize=1)
 def _detect_windows_ocr_available() -> bool:
+    """检测当前 `Windows` 系统是否安装有可用的 `WinRT` 光学字符识别语言包。"""
     if sys.platform != 'win32' or not WIN_OCR_SCRIPT.exists():
         return False
     ps = shutil.which('powershell') or shutil.which('powershell.exe')
@@ -108,6 +112,7 @@ def _detect_windows_ocr_available() -> bool:
 
 
 def available_ocr_engine() -> str | None:
+    """按识别精度与速度优先级返回当前环境可用的 `OCR` 引擎名称。"""
     if not _ocr_enabled_by_env():
         return None
     if is_baidu_ocr_configured():
@@ -137,7 +142,7 @@ def _get_rapidocr_engine():
 
 
 def _prepare_pil_image(raw_bytes: bytes, enhance_timetable: bool = False):
-    """Decode, auto-orient, invert dark-mode timetables, resize to optimal OCR band, and sharpen."""
+    """解码图片并按 `EXIF` 方向摆正；开启课表增强时执行深色背景反相、分辨率归一化与对比度锐化。"""
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat  # type: ignore
 
     with Image.open(BytesIO(raw_bytes)) as src_img:
@@ -146,12 +151,12 @@ def _prepare_pil_image(raw_bytes: bytes, enhance_timetable: bool = False):
             img = img.convert('RGB')
         w, h = img.size
         if enhance_timetable and w > 0 and h > 0:
-            # Invert dark-mode app screenshots (e.g., dark WakeUp / system theme) so black-on-white text detectors excel
+            # 灰度均值低于 90 时判定为深色主题截图，反相转为白底黑字以提升文本框检测召回率
             gray_mean = ImageStat.Stat(img.convert('L')).mean[0]
             if gray_mean < 90:
                 img = ImageOps.invert(img)
 
-            # Resize into optimal [1500, 2100] width band: upscale small images, cap huge 4K images for speed
+            # 将图片宽度归一到 1500 至 2100 像素区间：放大模糊小图并限制 `4K` 大图推理耗时
             resampling = getattr(Image, 'Resampling', Image).LANCZOS
             if w < 1500:
                 scale = min(2.5, 1500.0 / w)
@@ -168,7 +173,7 @@ def _prepare_pil_image(raw_bytes: bytes, enhance_timetable: bool = False):
 
 
 def preprocess_image_bytes(raw_bytes: bytes, enhance_timetable: bool = False) -> tuple[bytes, tuple[int, int] | None]:
-    """Backwards-compatible byte preprocessor for file/cloud OCR and unit tests."""
+    """预处理图片字节流并输出编码后的字节与宽高尺寸，供云端 `OCR` 与单元测试调用。"""
     try:
         img, size = _prepare_pil_image(raw_bytes, enhance_timetable=enhance_timetable)
         if enhance_timetable:
@@ -181,6 +186,7 @@ def preprocess_image_bytes(raw_bytes: bytes, enhance_timetable: bool = False) ->
 
 
 def _quads_to_boxes(result: list[Any], min_conf: float = 0.45) -> list[dict]:
+    """过滤低置信度结果，将四点坐标框转换为含中心坐标与宽高的标准化矩形字典。"""
     boxes: list[dict] = []
     for item in result:
         if len(item) < 2 or not item[1]:
@@ -212,7 +218,7 @@ def _quads_to_boxes(result: list[Any], min_conf: float = 0.45) -> list[dict]:
 
 
 def _run_rapidocr_in_memory(pil_img) -> list[dict]:
-    """Zero-disk in-memory NumPy inference via RapidOCR."""
+    """将内存图像转为 `NumPy` 数组后直接调用 `RapidOCR`，省去临时文件读写。"""
     import numpy as np  # type: ignore
 
     arr = np.asarray(pil_img)
@@ -228,6 +234,7 @@ def _run_rapidocr_boxes(image_path: str) -> list[dict]:
 
 
 def _get_baidu_access_token(api_key: str, secret_key: str) -> str | None:
+    """获取并缓存百度智能云 `OAuth` 令牌，提前 300 秒刷新以避免临界失效。"""
     cache_id = f'{api_key}:{secret_key[:6]}'
     now = time.time()
     if _BAIDU_TOKEN_CACHE['key'] == cache_id and _BAIDU_TOKEN_CACHE['token'] and now < _BAIDU_TOKEN_CACHE['expires_at']:
@@ -255,7 +262,7 @@ def _get_baidu_access_token(api_key: str, secret_key: str) -> str | None:
 
 
 def _run_baidu_location_ocr(img_bytes: bytes) -> tuple[list[dict], str] | None:
-    """Call Baidu AI Cloud Free-Quota High-Precision / General Location OCR API."""
+    """依次尝试百度智能云高精度含位置版与通用含位置版 `OCR` 接口，返回带位置坐标的文本框。"""
     api_key = os.environ.get('BAIDU_OCR_API_KEY', '').strip()
     secret_key = os.environ.get('BAIDU_OCR_SECRET_KEY', '').strip()
     if not (api_key and secret_key):
@@ -351,7 +358,7 @@ def extract_boxes_from_image(
     image_mime: str,
     enhance_timetable: bool = True,
 ) -> tuple[list[dict], tuple[int, int] | None, str | None, str | None]:
-    """Run cloud/local OCR with in-memory preprocessing & SHA-256 caching; returns (boxes, img_size, cleaned_text, engine_name)."""
+    """执行图像预处理与 `SHA-256` `LRU` 缓存查询，按优先级调用云端或本地 `OCR`，返回文本框、图片尺寸、全文与引擎名。"""
     engine = available_ocr_engine()
     if not engine or not image_data:
         return [], None, None, None
@@ -384,7 +391,7 @@ def extract_boxes_from_image(
     except Exception:
         pil_img = None
 
-    # 1. Free-tier Baidu High-Precision Location OCR (if configured, with automatic fallback to local RapidOCR)
+    # 1. 已配置百度云密钥时优先调用含位置版 `OCR`，若配额耗尽或网络异常则继续走本地 `RapidOCR`
     if is_baidu_ocr_configured():
         out_buf = BytesIO()
         if pil_img is not None:
@@ -398,7 +405,7 @@ def extract_boxes_from_image(
             cleaned = normalize_ocr_text('\n'.join(b['text'] for b in boxes))
             return _store((boxes, img_size, cleaned or None, b_name))
 
-    # 2. Fast zero-disk in-memory RapidOCR
+    # 2. 免临时文件的内存 `RapidOCR` 推理
     if importlib.util.find_spec('rapidocr_onnxruntime') is not None and pil_img is not None:
         try:
             boxes = _run_rapidocr_in_memory(pil_img)
@@ -407,7 +414,7 @@ def extract_boxes_from_image(
         except Exception:
             pass
 
-    # 3. Subprocess fallback (Windows WinRT OCR / Tesseract)
+    # 3. 子进程与文件回退通道：写出临时图片后调用 `RapidOCR` 文件接口、`Windows` `WinRT` 或 `Tesseract`
     suffix = MIME_SUFFIX.get(image_mime, '.png')
     tmp_path: str | None = None
     try:
@@ -441,6 +448,6 @@ def extract_boxes_from_image(
 
 
 def extract_text_from_image(image_data: str, image_mime: str) -> tuple[str | None, str | None]:
-    """Run OCR on a Base64-encoded image and return (cleaned_text, engine_name)."""
+    """对 `Base64` 图片执行常规文字识别，返回清洗后的文本与实际生效的引擎名称。"""
     _, _, cleaned, engine = extract_boxes_from_image(image_data, image_mime, enhance_timetable=False)
     return cleaned, engine

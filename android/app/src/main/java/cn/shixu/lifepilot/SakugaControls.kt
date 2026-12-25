@@ -1,15 +1,14 @@
 package cn.shixu.lifepilot
 
 /*
- * Motion Prompt #1 266–271 · Sakuga Interactive Controls
- * Implements:
- *   #1-266 Impact Button (冲击按钮)
- *   #1-267 Smear Toggle (涂抹开关)
- *   #1-268 Drag-Trail Slider (拖影滑块)
- *   #1-269 Slash Checkbox (斩击复选框)
- *   #1-270 Storm Progress Bar (风暴进度条)
- *   #1-271 Dash Toast (疾冲 Toast)
- * MIT License (c) 2026 Justin Finkelman · https://github.com/finktheartist/sakuga-vfx
+ * `Motion Prompt` `#1-266` 至 `#1-271` 赛璐璐交互基础控件集：
+ *   `#1-266` 冲击按钮（按下蓄力挤压、释放反色回弹与爆裂粒子）
+ *   `#1-267` 涂抹开关（加速拉伸拖尾与终点高光扫掠）
+ *   `#1-268` 拖影滑块（四步弹簧积分跟随、气泡倾斜与烟尘尾迹）
+ *   `#1-269` 斩击复选框（缩放旋转回弹与分段勾号绘制）
+ *   `#1-270` 风暴进度条（前沿翻滚云团、悬浮碎石与满格爆发）
+ *   `#1-271` 疾冲 `Toast` 提示条（横向冲刺拉伸与烟尘落地）
+ * 移植自 `sakuga.js`，`MIT` 协议 (c) 2026 `Justin Finkelman`（`finktheartist/sakuga-vfx`）。
  */
 
 import androidx.compose.animation.core.*
@@ -59,7 +58,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.*
 
 // =============================================================================
-// #1-266: Impact Button (冲击按钮)
+// `#1-266`：冲击按钮
 // =============================================================================
 
 @Composable
@@ -95,7 +94,7 @@ fun SakugaImpactButton(
         }
     }
 
-    // Press anticipation squash: sy=0.78, sx=1.13
+    // 按下蓄力挤压：垂直压缩至 `0.78`、水平拉伸至 `1.13`
     val pressSx by animateFloatAsState(
         targetValue = if (pressed && enabled) 1.13f else 1f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
@@ -107,7 +106,7 @@ fun SakugaImpactButton(
         label = "impPressSy"
     )
 
-    // Release impact bounce: invert 0.19s, tilt -5 deg, pop 1.24x -> tall 1.22x rebound at +0.20s
+    // 松手冲击回弹：前 `0.19s` 反色高亮并倾斜 `-5°`，放大 `1.24` 倍后在 `+0.20s` 纵向回弹
     val tRel = releaseClock
     val isInverted = tRel in 0f..0.19f
     val relSx = when {
@@ -220,7 +219,7 @@ fun SakugaImpactButton(
 }
 
 // =============================================================================
-// #1-267: Smear Toggle (涂抹开关)
+// `#1-267`：涂抹开关
 // =============================================================================
 
 @Composable
@@ -285,7 +284,7 @@ fun SakugaSmearToggle(
             val rad = h / 2f
             val borderPx = 2.8.dp.toPx()
 
-            // Offset lavender drop shadow
+            // 偏移薰衣草色块投影
             drawRoundRect(
                 color = shade,
                 topLeft = Offset(4.dp.toPx(), 5.dp.toPx()),
@@ -293,7 +292,7 @@ fun SakugaSmearToggle(
                 cornerRadius = CornerRadius(rad, rad)
             )
 
-            // Travel progress (0.22s acceleration smear)
+            // 滑块行程进度（`0.22s` 三次加速涂抹曲线）
             val travelT = skClamp(animElapsed / 0.22f)
             val travelEase = skInn3(travelT)
             val frac = if (animElapsed > 50f) {
@@ -307,7 +306,7 @@ fun SakugaSmearToggle(
             val maxX = w - rad
             val knobX = skMix(minX, maxX, frac)
 
-            // Track clip: base + flooding violet fill + 0.5s white specular highlight band sweeping back
+            // 轨道裁剪绘制：底槽、紫色填充与开启后 `0.5s` 反向扫掠的白色高光条
             val trackPath = Path().apply {
                 addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(rad, rad)))
             }
@@ -334,7 +333,7 @@ fun SakugaSmearToggle(
                 style = Stroke(width = borderPx)
             )
 
-            // Knob smear teardrop during transit (0..0.22s), then impact squash (0.62 ON / 0.75 OFF) on spring(420, 14)
+            // 滑块在 `0..0.22s` 位移期间横向拉长成水滴状，撞击终点后按解析弹簧挤压回弹
             val impactT = (animElapsed - 0.22f).coerceAtLeast(0f)
             val sx = when {
                 animElapsed < 0.22f -> 1f + sin(travelT * PI.toFloat()) * 0.85f
@@ -345,7 +344,7 @@ fun SakugaSmearToggle(
 
             val rx = knobR * sx
             val ry = knobR * sy
-            // Draw smear tail behind moving knob
+            // 位移途中绘制圆滑锥形涂抹拖尾
             if (animElapsed < 0.22f && travelT in 0.08f..0.95f) {
                 val dir = if (targetChecked) 1f else -1f
                 val tailLen = sin(travelT * PI.toFloat()) * 24.dp.toPx()
@@ -382,7 +381,7 @@ fun SakugaSmearToggle(
 }
 
 // =============================================================================
-// #1-268: Drag-Trail Slider (拖影滑块)
+// `#1-268`：拖影滑块
 // =============================================================================
 
 @Composable
@@ -409,14 +408,14 @@ fun SakugaDragTrailSlider(
     var sfxCooldown by remember { mutableLongStateOf(0L) }
     var particleSeed by remember { mutableFloatStateOf(1f) }
 
-    // Real-time spring follower (k=420, d=30 matching #1-268!)
+    // 实时弹簧跟随循环（刚度 `420`、阻尼 `30`），按移动速度动态发射尾迹烟尘与拟声词
     LaunchedEffect(Unit) {
         var lastFrame = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
                 val dt = ((now - lastFrame) / 1_000_000_000f).coerceIn(0.001f, 0.032f)
                 lastFrame = now
-                // 4 substeps for rock-solid spring integration
+                // 单帧拆分为 4 个子步做欧拉积分，避免高刚度弹簧在掉帧时数值发散
                 val subDt = dt / 4f
                 repeat(4) {
                     val accel = -420f * (springPos - normalizedTarget) - 30f * springVel
@@ -487,7 +486,7 @@ fun SakugaDragTrailSlider(
             }
     ) {
         val density = LocalDensity.current
-        // Floating tilted value bubble above knob
+        // 滑块上方的悬浮数值气泡，倾角随弹簧瞬时速度摆动
         val knobCenterFrac = springPos.coerceIn(0f, 1f)
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val bubbleW = 54.dp
@@ -513,7 +512,7 @@ fun SakugaDragTrailSlider(
             }
         }
 
-        // Track + spring-stretched teardrop knob
+        // 底部滑轨与随速度拉伸变形的滑块
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -529,21 +528,21 @@ fun SakugaDragTrailSlider(
             val usableW = (w - padX * 2f).coerceAtLeast(1f)
             val kx = padX + usableW * springPos.coerceIn(0f, 1f)
 
-            // Offset lavender shadow under track
+            // 轨道偏移色块投影
             drawRoundRect(
                 color = shade,
                 topLeft = Offset(padX + 3.dp.toPx(), midY - trackR + 4.dp.toPx()),
                 size = Size(usableW, trackH),
                 cornerRadius = CornerRadius(trackR, trackR)
             )
-            // Base track
+            // 轨道底色
             drawRoundRect(
                 color = if (glass.isDark) SakugaColors.DarkCard else SakugaColors.Track,
                 topLeft = Offset(padX, midY - trackR),
                 size = Size(usableW, trackH),
                 cornerRadius = CornerRadius(trackR, trackR)
             )
-            // Filled active track
+            // 已滑过区段高亮填充
             val fillW = (kx - padX).coerceIn(0f, usableW)
             if (fillW > 2f) {
                 drawRoundRect(
@@ -561,7 +560,7 @@ fun SakugaDragTrailSlider(
                 style = Stroke(width = 2.6.dp.toPx())
             )
 
-            // Stretched knob
+            // 按瞬时速度保持面积近似守恒的拉伸椭圆滑块
             val rx = knobR * stretchX
             val ry = knobR * squashY
             drawOval(
@@ -580,7 +579,7 @@ fun SakugaDragTrailSlider(
                 size = Size(rx * 2f, ry * 2f),
                 style = Stroke(width = 2.8.dp.toPx())
             )
-            // Inner sakura dot
+            // 滑块中心圆点
             drawCircle(
                 color = if (isDragging) SakugaColors.Accent else SakugaColors.Line,
                 radius = 4.dp.toPx(),
@@ -591,7 +590,7 @@ fun SakugaDragTrailSlider(
 }
 
 // =============================================================================
-// #1-269: Slash Checkbox (斩击复选框)
+// `#1-269`：斩击复选框
 // =============================================================================
 
 @Composable
@@ -626,10 +625,9 @@ fun SakugaSlashCheckbox(
         }
     }
 
-    // #1-269 exact spring(t, 0.68, 1, k=600, d=13) + rotation (1 - scale) * 20 deg
+    // `#1-269` 外框缩放弹簧（刚度 `600`、阻尼 `13`）与联动倾角；勾选延迟 `0.08s` 后分两笔绘出对勾，取消时擦除
     val boxScale = if (animClock < 0.85f) sakugaSpring(animClock, 0.68f, 1f, 600f, 13f) else 1f
     val boxRot = (1f - boxScale) * 20f
-    // Checkmark draws in 0.24s after 0.08s delay; erases in 0.24s when unchecked
     val checkProgress = when {
         animClock > 50f -> if (checked) 1f else 0f
         checked -> skOut3(skClamp((animClock - 0.08f) / 0.24f))
@@ -667,7 +665,7 @@ fun SakugaSlashCheckbox(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val r = 7.dp.toPx()
-                // Hard lavender comic shadow
+                // 硬边薰衣草偏移色块投影
                 drawRoundRect(
                     color = shade,
                     topLeft = Offset(2.5.dp.toPx(), 3.dp.toPx()),
@@ -711,7 +709,7 @@ fun SakugaSlashCheckbox(
 }
 
 // =============================================================================
-// #1-270: Storm Progress Bar (风暴进度条)
+// `#1-270`：风暴进度条
 // =============================================================================
 
 @Composable
@@ -762,14 +760,14 @@ fun SakugaStormProgress(
             val rad = barH / 2f
             val w = size.width - 8.dp.toPx()
 
-            // Offset comic lavender shadow
+            // 硬边偏移色块投影
             drawRoundRect(
                 color = shade,
                 topLeft = Offset(4.dp.toPx(), barTop + 4.dp.toPx()),
                 size = Size(w, barH),
                 cornerRadius = CornerRadius(rad, rad)
             )
-            // Base bar
+            // 进度槽底条
             val barPath = Path().apply {
                 addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, barTop, w, barTop + barH, CornerRadius(rad, rad)))
             }
@@ -783,7 +781,7 @@ fun SakugaStormProgress(
                         topLeft = Offset(0f, barTop),
                         size = Size(fillW, barH)
                     )
-                    // Dual white specular highlight stripes (#1-270: 9px & 6px white highlights)
+                    // 进度填充顶部双段白色高光条
                     drawRect(
                         color = Color.White.copy(alpha = 0.52f),
                         topLeft = Offset(10.dp.toPx(), barTop + 3.dp.toPx()),
@@ -804,7 +802,7 @@ fun SakugaStormProgress(
                 style = Stroke(width = 3.dp.toPx())
             )
 
-            // 5 floating pebbles near leading edge (#1-270)
+            // 靠近进度前沿时被气流托起的 5 颗悬浮圆粒
             if (animProgress in 0.05f..0.98f) {
                 val leadX = fillW
                 for (i in 0 until 5) {
@@ -821,7 +819,7 @@ fun SakugaStormProgress(
                 }
             }
 
-            // 12-circle churning Storm Cloud riding the leading edge (#1-270: radius 10 + 25 * sqrt(p))
+            // 推进前沿处由 12 个圆簇组成的翻滚风暴云团，尺寸随进度平方根增长
             if (animProgress in 0.03f..0.97f) {
                 val cloudScale = (6f + 11f * sqrt(animProgress)) * density
                 val cx = fillW.coerceIn(cloudScale * 0.6f, w - cloudScale * 0.5f)
@@ -847,7 +845,7 @@ fun SakugaStormProgress(
                 }
             }
 
-            // Completion sakura check badge at right end
+            // 进度满格时在右端绘出完成勾选徽章
             if (animProgress >= 0.99f) {
                 val badgeX = w - 16.dp.toPx()
                 val badgeY = barTop + barH / 2f
@@ -865,7 +863,7 @@ fun SakugaStormProgress(
 }
 
 // =============================================================================
-// #1-271: Dash Toast (疾冲 Toast)
+// `#1-271`：疾冲 `Toast` 提示浮层
 // =============================================================================
 
 @Composable
@@ -919,7 +917,7 @@ fun SakugaDashToast(
 
     val shown = activeMessage ?: return
     val density = LocalDensity.current
-    // #1-271: Dash from -280dp on spring(280, 18), stretch horizontally up to 2.2x while rushing, shrink at totalShow on spring(500, 26)
+    // 从左侧 `-280dp` 沿弹簧冲入，高速冲刺时按近似速度横向拉长至多 `2.15` 倍，停留期满后收缩退场
     val dashOffsetDp = sakugaSpring(clock, -280f, 0f, 280f, 18f)
     val approxVel = abs(sakugaSpring(clock + 0.016f, -280f, 0f, 280f, 18f) - dashOffsetDp) / 0.016f
     val stretchX = (1f + (approxVel / 950f)).coerceIn(1f, 2.15f)
@@ -942,7 +940,7 @@ fun SakugaDashToast(
             }
             .padding(end = 6.dp, bottom = 7.dp)
     ) {
-        // Hard offset lavender comic shadow
+        // 硬边偏移色块投影
         Box(
             modifier = Modifier
                 .matchParentSize()

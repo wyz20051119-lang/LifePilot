@@ -1,5 +1,11 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端全局状态与业务编排中心（`PilotViewModel`）。
+ * 统一持有登录会话、工作台多页数据、未保存草稿、灵动岛与通知栏专注计时协程、小序 `AI` 领航对话以及桌面小组件同步逻辑。
+ */
+
+import android.os.BatteryManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +103,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private set
     var tagFilter by mutableStateOf("")
         private set
-    var taskView by mutableStateOf("list") // "list" | "board"
+    var taskView by mutableStateOf("list") // `"list"` 列表视图 | `"board"` 看板视图
         private set
 
     var sources by mutableStateOf(emptyList<JSONObject>())
@@ -142,7 +148,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     var pendingNavigationTarget by mutableStateOf<String?>(null)
         private set
 
-    // 5 AI Copilot & Daily Intelligence states
+    // 智能协作弹窗与每日简报状态：涵盖复盘洞见、突发变动预览、语音录入、课表批量识图与专注倒计时
     var insights by mutableStateOf<JSONObject?>(null)
         private set
     var showWeeklyReview by mutableStateOf(false)
@@ -157,7 +163,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
 
     var showVoiceStudio by mutableStateOf(false)
         private set
-    var voiceStudioMode by mutableStateOf("inbox") // "inbox" | "disruption"
+    var voiceStudioMode by mutableStateOf("inbox") // `"inbox"` 随口记待办 | `"disruption"` 突发一句话调整
         private set
     var voiceStudioInitialText by mutableStateOf("")
         private set
@@ -179,7 +185,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private set
     private var focusTickerJob: Job? = null
 
-    // Embedded Today Overview DeepSeek AI Pilot ("小序 AI · 全站领航")
+    // 今日总览内嵌小序 `AI` 领航助手对话记录、输入草稿与展开状态
     var assistantMessages by mutableStateOf<List<AssistantTurn>>(emptyList())
         private set
     var assistantDraft by mutableStateOf("")
@@ -187,6 +193,8 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     var assistantBusy by mutableStateOf(false)
         private set
     var assistantExpanded by mutableStateOf(false)
+        private set
+    var rhythmPulse by mutableStateOf<JSONObject?>(null)
         private set
 
     var busy by mutableStateOf(false)
@@ -732,9 +740,46 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
     }
 
     private suspend fun refreshInsightsQuietly() {
-        val tzEncoded = java.net.URLEncoder.encode(TimeZone.getDefault().id, "UTF-8")
+        val tzId = TimeZone.getDefault().id
+        val tzEncoded = java.net.URLEncoder.encode(tzId, "UTF-8")
         runCatching { JSONObject(Api.request("/insights/daily?tz_name=$tzEncoded", notifyUnauthorized = false)) }
             .getOrNull()?.let { insights = it }
+
+        // 读取移动终端实时电量与充电状态（仅瞬时用于节奏评估），同步获取顺路提醒、休息建议与隐私边界快照
+        val pulseBody = JSONObject().put("tz_name", tzId)
+        Api.appContext?.getSystemService(BatteryManager::class.java)?.let { bm ->
+            val cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (cap in 0..100) {
+                pulseBody.put("battery_level", cap / 100.0)
+                pulseBody.put("battery_charging", bm.isCharging)
+            }
+        }
+        runCatching { JSONObject(Api.request("/copilot/rhythm-pulse", "POST", pulseBody, notifyUnauthorized = false)) }
+            .getOrNull()?.let { rhythmPulse = it }
+    }
+
+    fun updateRhythmMood(mood: String) = execute(retryable = false) {
+        Api.request("/copilot/guardrails", "PATCH", JSONObject().put("user_mood_state", mood))
+        refreshInsightsQuietly()
+    }
+
+    fun pauseOrResumeAi(minutes: Int = 120, resume: Boolean = false) = execute(retryable = false) {
+        val body = JSONObject()
+            .put("tz_name", TimeZone.getDefault().id)
+            .put("resume", resume)
+        if (!resume) body.put("minutes", minutes)
+        Api.request("/copilot/guardrails/pause", "POST", body)
+        refreshInsightsQuietly()
+        notice = if (resume) "已恢复适度状态与顺路建议。" else "已暂停 AI 主动建议 2 小时。"
+    }
+
+    fun toggleLocalOnlyPrivacy() = execute(retryable = false) {
+        val cur = rhythmPulse?.optJSONObject("guardrails")
+            ?.optJSONObject("preferences")
+            ?.optBoolean("local_only_privacy", false) ?: false
+        Api.request("/copilot/guardrails", "PATCH", JSONObject().put("local_only_privacy", !cur))
+        loadWorkspaceAll()
+        notice = if (!cur) "已开启纯本地隐私模式：数据不出本机。" else "已切回云端协同模式。"
     }
 
     private suspend fun loadPlans() {
@@ -826,7 +871,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         }
     }
 
-    // ---- Quick Add Modal ----
+    // ---- 快速新增任务弹窗 ----
     fun openQuickAdd(prefillDayKey: String? = null) {
         error = null
         notice = null
@@ -860,7 +905,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = "任务已添加，给生活的一件小事留好了位置。"
     }
 
-    // ---- Inbox & Candidate Review / Task Update ----
+    // ---- 信息收集箱提取、候选任务核对与关联更新 ----
     fun candidateDraft(index: Int, fallbackCandidate: JSONObject): CandidateDraftModel {
         val sid = source?.optString("id").orEmpty()
         return candidateDrafts["$sid:$index"] ?: draftFromTaskJson(fallbackCandidate)
@@ -992,7 +1037,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         }
     }
 
-    // ---- Task Operations ----
+    // ---- 正式任务增删改查 ----
     fun openTask(task: JSONObject) = execute {
         val id = task.getString("id")
         val updates = JSONArray(Api.request("/tasks/$id/updates")).objects()
@@ -1061,7 +1106,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = "来源已删除。"
     }
 
-    // ---- Calendar & Fixed Event Modal ----
+    // ---- 周日历与固定日程弹窗 ----
     fun openEventModal(eventId: String? = null, dayKey: String = WorkspaceLogic.todayKey()) {
         error = null
         notice = null
@@ -1123,7 +1168,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = "日程已保存"
     }
 
-    // Inline event save used in PlanningScreen
+    // 生活计划页内联固定日程表单保存（仅提交相对于初始快照有变动的字段）
     fun saveInlineEvent(id: String?, fields: JSONObject, baseline: JSONObject?, idempotencyKey: String? = null, onSaved: () -> Unit) = execute {
         val changes = JSONObject()
         fields.keys().forEach { key ->
@@ -1150,7 +1195,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = "日程已删除"
     }
 
-    // ---- Planning & Dual-Strategy Selection ----
+    // ---- 生活计划生成、双策略切换与周日历 `ICS` 导出 ----
     fun choosePlanStrategy(planId: String, optionKey: String) {
         planChoices[planId] = optionKey
     }
@@ -1202,7 +1247,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = null
     }
 
-    // ---- Innovation 1: Disruption Copilot ("临时有变？一句话动态救急重排") ----
+    // ---- 突发变动一句话解析与重排预览 ----
 
     fun openDisruptionDialog() {
         disruptionPreview = null
@@ -1251,7 +1296,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         notice = res.optString("summary", "已按临时变动重新生成对比方案，请核对后确认。")
     }
 
-    // ---- Innovation 2: AI Task Breakdown & Subtasks Checklist ----
+    // ---- 任务微步骤智能拆解与勾选同步 ----
 
     fun breakdownTask(taskId: String) = execute(retryable = false) {
         val res = JSONObject(Api.request("/tasks/$taskId/breakdown?save=true", "POST"))
@@ -1283,7 +1328,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         selectedTask = updatedTasks.find { it.getString("id") == taskId } ?: selectedTask
     }
 
-    // ---- Innovation 2b & 3b: Dynamic Island Focus Timer + Fluid Cloud Live Notification ----
+    // ---- 灵动岛专注计时器与通知栏实时倒计时同步（每 `5s` 刷新一次通知进度降低系统开销） ----
 
     fun startFocus(taskId: String?, title: String, plannedMinutes: Int) {
         val mins = plannedMinutes.coerceIn(5, 180)
@@ -1393,7 +1438,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         activeFocus = null
     }
 
-    // ---- Innovation 3a: Liquid Glass Voice Studio ----
+    // ---- 语音录入工作台开关与转写结果路由 ----
 
     fun openVoiceStudio(mode: String = "inbox", initialText: String = "") {
         voiceStudioMode = mode
@@ -1428,7 +1473,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         extract()
     }
 
-    // ---- Innovation 4: Schedule / Timetable OCR Batch Import ----
+    // ---- 课表与固定日程截图 `OCR` 预览及批量导入 ----
 
     fun openScheduleImportDialog() {
         scheduleImportPreview = null
@@ -1501,7 +1546,7 @@ class PilotViewModel(private val saved: SavedStateHandle) : ViewModel() {
         else "已一键导入 $createdCount 条固定日程至周日历。"
     }
 
-    // ---- Innovation 5: Weekly Review & Insights ----
+    // ---- 每周生活复盘与耗时偏差自校准 ----
 
     fun openWeeklyReview() {
         showWeeklyReview = true

@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端智能协作弹窗与洞见组件集。
+ * 包含系统中文语音听写启动器、突发变动重排弹窗、灵动岛与全屏专注倒计时弹窗、课表截图批量导入弹窗及晨间简报与每周耗时校准页。
+ */
+
 import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -54,7 +59,7 @@ import org.json.JSONObject
 import java.time.ZoneId
 
 /**
- * Reusable Android native Chinese voice recognizer launcher (works with system voice input).
+ * 调起系统原生中文语音识别界面（`RecognizerIntent`）的可复用启动器；设备未安装语音识别服务时通过 `onUnavailable` 反馈提示。
  */
 @Composable
 fun rememberVoiceInputLauncher(
@@ -85,7 +90,7 @@ fun rememberVoiceInputLauncher(
 }
 
 // =============================================================================
-// Innovation 1: Disruption Copilot Dialog ("突发状况 · 一句话动态救急重排")
+// 突发变动一句话解析与动态重排弹窗
 // =============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -263,7 +268,7 @@ fun DisruptionCopilotDialog(vm: PilotViewModel) {
 }
 
 // =============================================================================
-// Innovation 2b & 3b: Dynamic Island Floating Focus Pill + Liquid Glass Overlay
+// 灵动岛悬浮专注胶囊与全屏沉浸专注计时弹窗
 // =============================================================================
 
 @Composable
@@ -271,7 +276,7 @@ fun FocusDynamicIslandPill(
     vm: PilotViewModel,
     modifier: Modifier = Modifier
 ) {
-    // #1-238 Dynamic Island: cel-shaded indigo capsule morphing in-place with quick focus controls!
+    // `#1-238` 灵动岛：支持原地弹性展开快捷控制按钮的深靛蓝专注胶囊
     SakugaDynamicIsland(vm = vm, modifier = modifier)
 }
 
@@ -326,7 +331,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     color = glass.carbonInk
                 )
 
-                // Crystal radial countdown ring
+                // 渐变圆环倒计时表盘
                 Box(
                     modifier = Modifier.size(if (isCompactLandscape) 144.dp else 196.dp),
                     contentAlignment = Alignment.Center
@@ -364,7 +369,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     }
                 }
 
-                // Current session progress bar
+                // 本次专注风暴进度条
                 Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -377,7 +382,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     SakugaStormProgress(progress = progress)
                 }
 
-                // Cumulative focus & weekly goal (migrated from Daily Review)
+                // 近 7 日累计专注时长与可拖动设定的本周目标进度
                 val weeklyRev = vm.insights?.optJSONObject("weekly_review")
                 val cumFocusMins = weeklyRev?.optInt("total_focus_minutes", 0) ?: 0
                 var weeklyGoalMins by rememberSaveable { mutableStateOf(120) }
@@ -429,7 +434,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     }
                 }
 
-                // Overtime conflict warning banner
+                // 专注顺延与后续固定日程重叠时的冲突提醒横幅
                 focus.conflictWarning?.let { warning ->
                     Surface(
                         color = glass.warningBg,
@@ -450,7 +455,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
                     }
                 }
 
-                // Inline AI Subtasks checklist during focus
+                // 专注过程中的内联任务微步骤勾选清单
                 if (subtasks.isNotEmpty() && focus.taskId != null) {
                     Surface(
                         color = glass.tintWash,
@@ -513,7 +518,7 @@ fun FocusTimerOverlayDialog(vm: PilotViewModel) {
 }
 
 // =============================================================================
-// Innovation 4: Schedule / Timetable OCR Batch Import Dialog
+// 课表与固定日程截图 `OCR` 预览及批量导入弹窗
 // =============================================================================
 
 @Composable
@@ -709,7 +714,7 @@ fun ScheduleImportDialog(vm: PilotViewModel) {
 }
 
 // =============================================================================
-// Innovation 5: Daily Morning Brief Card & Weekly Review + Calibration Dialog
+// 每日晨间聚焦简报卡、每周生活复盘弹窗与个人耗时自校准视图
 // =============================================================================
 
 @Composable
@@ -808,7 +813,7 @@ fun WeeklyReviewDialog(vm: PilotViewModel) {
                 ReviewMetricBox("累计专注", "$focusMins", "分钟", Modifier.weight(1f))
             }
 
-            // #1-268 Drag-Trail Slider + #1-270 Storm Progress Bar for interactive weekly focus target
+            // `#1-268` 拖影滑块与 `#1-270` 风暴进度条联动的本周专注目标设定器
             var weeklyGoalMins by rememberSaveable { mutableFloatStateOf(120f) }
             val focusGoalProgress = (focusMins.toFloat() / weeklyGoalMins.coerceAtLeast(15f)).coerceIn(0f, 1f)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -992,7 +997,7 @@ fun InsightsScreen(vm: PilotViewModel) {
                 ReviewMetricBox("累计专注", "$focusMins", "分钟", Modifier.weight(1f))
             }
 
-            // #1-268 Drag-Trail Slider + #1-270 Storm Progress Bar for interactive weekly focus target
+            // `#1-268` 拖影滑块与 `#1-270` 风暴进度条联动的本周专注目标设定器
             var weeklyGoalMins by rememberSaveable { mutableFloatStateOf(120f) }
             val focusGoalProgress = (focusMins.toFloat() / weeklyGoalMins.coerceAtLeast(15f)).coerceIn(0f, 1f)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

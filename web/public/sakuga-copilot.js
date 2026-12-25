@@ -1,7 +1,6 @@
 /*
- * Web AI Copilot Studio & #1-238 Dynamic Island Focus Controller
- * Synchronizes all 5 Android AI Innovations + #1-173 Voice Orb + #1-238 Dynamic Island
- * + #1-268 Goal Slider + #1-270 Focus Storm Progress into the Web workspace.
+ * 智能协作工具弹窗与 `#1-238` 灵动岛专注控制器。
+ * 统一承载突发变动重排、沉浸专注计时（含灵动岛收起与微步骤联动）、语音录入以及课表截图/文件可编辑导入流程。
  */
 
 import { refreshSakugaMotionDom } from './sakuga-motion.js';
@@ -13,8 +12,9 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
   const dialog = document.getElementById('copilot-dialog');
   const island = document.getElementById('sakuga-dynamic-island');
 
-  let activeModal = null; // 'disruption' | 'focus' | 'timetable'
-  let focus = null; // { taskId, title, plannedMinutes, totalSeconds, remainingSeconds, elapsedSeconds, paused, islandExpanded }
+  // 当前激活的工具弹窗类型（`'disruption'` | `'focus'` | `'timetable'`）与专注计时会话状态
+  let activeModal = null;
+  let focus = null;
   let focusTicker = 0;
 
   let voiceMode = 'inbox';
@@ -64,10 +64,11 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     return val.length === 16 ? `${val}:00${tz}` : `${val}${tz}`;
   }
 
-  let timetableMode = 'image'; // 'image' | 'file'
+  // 课表导入状态：支持截图或文本识别（`'image'`）与结构化课表文件解析（`'file'`），并持久化自定义作息节次
+  let timetableMode = 'image';
   let timetableText = '';
-  let timetableImg = null; // { base64, mime, name }
-  let timetableFile = null; // { name, content }
+  let timetableImg = null;
+  let timetableFile = null;
   let timetableBellPreset = 'standard_800';
   let timetableCustomPeriods = loadStoredJson('lifepilot.customPeriods', null);
   let timetableShowBellEditor = false;
@@ -99,6 +100,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
+  // 专注计时进行中且未打开全屏专注弹窗时，在顶部展示可展开的灵动岛悬浮胶囊
   function renderIsland() {
     if (!island) return;
     const visible = Boolean(focus && !(dialog?.open && activeModal === 'focus') && state.connected);
@@ -129,6 +131,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     }
   }
 
+  // 每秒推进一次已专注秒数与剩余倒计时，直接局部更新灵动岛与弹窗内的时钟和进度条节点，避免整窗重绘打断操作
   function ensureTicker() {
     if (focusTicker) return;
     focusTicker = setInterval(() => {
@@ -173,6 +176,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     openModal('focus');
   }
 
+  // 结束专注并上报实际专注时长（至少记 `1` 分钟）；关联了具体待办时同步将该任务标为完成
   async function completeFocus() {
     if (!focus) return;
     const f = focus;
@@ -205,6 +209,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     speechRec = null;
   }
 
+  // 调用浏览器原生 `SpeechRecognition` 持续识别中文语音，将已确认分句与临时分句拼接回写到输入框并驱动声波球振幅
   function toggleVoiceRecognition() {
     if (voiceListening) {
       stopVoiceRecognition();
@@ -371,7 +376,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
           <button type="button" class="button" data-copilot="focus-complete">✓ 完成并记录</button>
         </div>
       </div>`;
-      // Set scaleX via JS for strict CSP compliance
+      // 通过脚本设置 `scaleX` 进度变换，遵守页面严格的 `CSP` 内联样式限制
       const bar = dialog.querySelector('[data-focus-bar]');
       if (bar) bar.style.transform = `scaleX(${ratio})`;
       const gbar = dialog.querySelector('[data-goal-bar]');
@@ -542,7 +547,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     renderIsland();
   }
 
-  // Dynamic Island interactions (#1-238)
+  // `#1-238` 灵动岛胶囊点击交互：切换紧凑/展开态、暂停继续、顺延 15 分钟、回到全屏弹窗或直接完成
   island?.addEventListener('click', event => {
     const btn = event.target.closest('[data-island]');
     if (!btn || !focus) return;
@@ -567,7 +572,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     }
   });
 
-  // Copilot Dialog interactions
+  // 协作弹窗生命周期与表单输入同步：关闭时释放语音识别句柄，输入时实时写回预览条目或本地节次配置
   dialog?.addEventListener('close', () => {
     stopVoiceRecognition();
     activeModal = null;
@@ -617,7 +622,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     if (t.dataset.copilot === 'timetable-file') {
       const file = t.files?.[0];
       if (!file) return;
-      // Fast client-side downscale for huge 4K/12MP phone photos (>2000px or >1.8MB)
+      // 对体积超过 `1.8MB` 的高分辨率手机课表照片在浏览器端等比缩放到最大宽度 `1950px`，加快上传与识图响应
       const readRaw = () => new Promise(resolve => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
@@ -650,7 +655,7 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
             finalMime = 'image/jpeg';
           }
         } catch {
-          // fallback to original
+          // 浏览器解码或画布压缩异常时保留原始图片数据继续上传
         }
       }
       timetableImg = { base64: finalB64, mime: finalMime, name: file.name };
@@ -658,13 +663,14 @@ export function createWebCopilot({ api, state, load, loadPlans, show, setNotice,
     } else if (t.dataset.copilot === 'timetable-doc') {
       const file = t.files?.[0];
       if (!file) return;
+      // 先按 `UTF-8` 解码课表文件；若出现替换字符 `\uFFFD`（常见于国内教务导出的 `GBK`/`GB18030` 网页），再回退用 `GB18030` 解码
       const buf = await file.arrayBuffer();
       let content = new TextDecoder('utf-8', { fatal: false }).decode(buf);
       if (content.includes('\uFFFD')) {
         try {
           content = new TextDecoder('gb18030').decode(buf);
         } catch {
-          // keep utf-8 decoded fallback
+          // 运行环境不支持 `gb18030` 解码器时保留 `UTF-8` 解码结果
         }
       }
       timetableFile = { name: file.name, content };

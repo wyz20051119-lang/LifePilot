@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 桌面“今日摘要”小组件（`AppWidget`）与本地快照缓存。
+ * 缓存待办总数与最近一条安排，点击卡片主体直达今日总览，点击快捷按钮直达信息收集箱。
+ */
+
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider

@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 服务端地址规范化、会话 `Cookie` 持久化与工作台显示偏好存储。
+ * 按 `scheme://host:port` 隔离不同后端实例的 `lifepilot_session` 令牌，支持无 `Context` 的单测内存退回模式。
+ */
+
 import android.content.Context
 import android.content.SharedPreferences
 import java.net.URI
@@ -12,10 +17,8 @@ data class WorkspacePreferences(
 )
 
 /**
- * Persistent session cookie & server endpoint manager.
- * Cookie persistence logic follows the SharedPreferences-backed CookiePersistor pattern
- * popularized by franmontiel/PersistentCookieJar (Apache-2.0), tailored for LifePilot's
- * HttpOnly SameSite=Strict `lifepilot_session` cookie.
+ * 校验并规范化服务端根地址，以及从 `Set-Cookie` 响应头中提取 `HttpOnly`、`SameSite=Strict` 的 `lifepilot_session` 令牌。
+ * 持久化方案参考 `franmontiel/PersistentCookieJar`（`Apache-2.0`），基于 `SharedPreferences` 保存各站点的会话凭据。
  */
 object SessionHttpParser {
     const val SESSION_COOKIE_NAME = "lifepilot_session"
@@ -62,11 +65,10 @@ object SessionHttpParser {
     }
 
     /**
-     * Inspects HTTP `Set-Cookie` headers and extracts any update to `lifepilot_session`.
-     * Returns:
-     * - `null` if no `lifepilot_session` header was present (keep current cookie),
-     * - `""` if the server explicitly cleared/expired `lifepilot_session`,
-     * - non-empty token string when a new session token was issued.
+     * 解析 `HTTP` 响应中的 `Set-Cookie` 头列表，提取 `lifepilot_session` 的最新状态：
+     * - 未出现该字段时返回 `null`（保持现有会话不变）
+     * - 服务端置空值或设置 `Max-Age <= 0` 时返回 `""`（清除本地会话）
+     * - 服务端签发新会话时返回非空令牌字符串
      */
     fun parseSessionCookieUpdate(setCookieHeaders: List<String>): String? {
         var outcome: String? = null

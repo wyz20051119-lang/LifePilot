@@ -1,10 +1,9 @@
 package cn.shixu.lifepilot
 
 /*
- * Motion Prompt #1 266–271 · Sakuga VFX Kit (Anime-style UI effects)
- * Ported to Android Jetpack Compose Canvas from sakuga.js
- * MIT License (c) 2026 Justin Finkelman · https://github.com/finktheartist/sakuga-vfx
- * Catalog & Chinese localization: showheyohtaki/motion-prompt & sadjjk/motion-prompt-zh (MIT)
+ * `Motion Prompt` `#1-266` 至 `#1-271` 全屏漫画特效绘制引擎（`Jetpack Compose` `Canvas` 移植版）。
+ * 移植自 `sakuga.js`，`MIT` 协议 (c) 2026 `Justin Finkelman`（`finktheartist/sakuga-vfx`）。
+ * 动效目录与中文化参考 `showheyohtaki/motion-prompt` 与 `sadjjk/motion-prompt-zh`（`MIT` 协议）。
  */
 
 import android.graphics.Paint
@@ -41,7 +40,7 @@ object SakugaColors {
     val Dim = Color(0xFF8580B0)
     val Paper = Color(0xFFF7F6FC)
 
-    // Dark-mode companion manga palette
+    // 深色模式配套漫画配色
     val DarkPaper = Color(0xFF12102B)
     val DarkCard = Color(0xFF1B1842)
     val DarkShade = Color(0xFF3A337A)
@@ -76,7 +75,7 @@ internal class SkRng(private val seed: Float) {
 }
 
 /**
- * Exact analytical solution of Spring(k, d) from sakuga.js.
+ * 二阶阻尼弹簧（刚度 `kk`、阻尼 `d`）的解析解，涵盖临界/过阻尼与欠阻尼振荡两种情形。
  */
 fun sakugaSpring(t: Float, from: Float, to: Float, kk: Float = 300f, d: Float = 20f): Float {
     if (t <= 0f) return from
@@ -91,7 +90,7 @@ fun sakugaSpring(t: Float, from: Float, to: Float, kk: Float = 300f, d: Float = 
 }
 
 // =============================================================================
-// Full-screen Sakuga VFX Event Queue (prevents clipping on impact stars & SFX!)
+// 全屏特效事件队列（独立于局部控件边界渲染，防止爆裂星芒与拟声词被父容器裁剪）
 // =============================================================================
 
 sealed class SakugaVfxItem(
@@ -214,7 +213,7 @@ class SakugaVfxController {
 val LocalSakugaVfx = staticCompositionLocalOf { SakugaVfxController() }
 
 /**
- * Wraps the entire app root with a full-screen Sakuga VFX Canvas overlay (touch passthrough).
+ * 在应用根节点外包裹一层触摸透传的全屏特效画布舞台，仅在特效队列非空时订阅帧时钟。
  */
 @Composable
 fun SakugaVfxStage(
@@ -262,7 +261,7 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
                     drawSakugaTicks(t, item.cx, item.topY - 6f * dpScale, n = 3, r = 10f * dpScale, len = 11f * dpScale, dir = -PI.toFloat() / 2f, life = 0.38f, fan = 0.45f)
                 }
                 is SakugaVfxItem.ImpactButtonRelease -> {
-                    // #1-266 Impact star (17 spikes, r=88), 4 corner smoke puffs, 11 shards, 砰!, tremble arcs, 3 donuts
+                    // `#1-266` 冲击按钮释放：17 尖刺爆裂星、四角烟团、11 枚碎屑、拟声词、震颤弧线与 3 圈烟环
                     drawSakugaBurst(t, item.cx, item.cy, seed = (item.id % 97).toFloat(), r = 82f * dpScale, spikes = 17, life = 0.48f)
                     val dx = item.halfW * 0.78f
                     val dy = item.halfH * 0.72f
@@ -287,14 +286,14 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
                 }
                 is SakugaVfxItem.ToggleSmearImpact -> {
                     if (item.turnedOn) {
-                        // #1-267 ON: 11-spike burst r=46, splash crown h=34 + 7 droplets, 7 back speed lines, 5 shards, 啪!
+                        // `#1-267` 开关开启：11 尖刺星芒、皇冠飞溅水滴、7 条反向速度线、5 枚碎屑与拟声词
                         drawSakugaBurst(t, item.cx, item.cy, item.id + 5f, r = 44f * dpScale, spikes = 11, life = 0.34f)
                         drawSakugaSplash(t, item.cx, item.cy - 14f * dpScale, item.id + 6f, w = 36f * dpScale, h = 30f * dpScale, life = 0.68f)
                         drawSakugaLines(t, item.cx - 12f * dpScale, item.cy, item.id + 7f, n = 7, dir = PI.toFloat(), len = 46f * dpScale, spread = 22f * dpScale, life = 0.32f)
                         drawSakugaShards(t, item.cx, item.cy, item.id + 8f, n = 5, speed = 175f * dpScale, size = 4.6f * dpScale, life = 0.65f, dir = -PI.toFloat() / 2f, arc = PI.toFloat(), grav = 400f * dpScale)
                         drawSakugaSfx(t, "啪！", item.cx + 8f * dpScale, item.cy - 40f * dpScale, widthPx = 78f * dpScale, rot = -0.12f, life = 0.82f)
                     } else {
-                        // #1-267 OFF: small smoke puff
+                        // `#1-267` 开关关闭：轻柔烟尘团
                         drawSakugaPuff(t, item.cx, item.cy, item.id + 10f, n = 4, size = 11f * dpScale, vx = -22f * dpScale, vy = -18f * dpScale, life = 0.65f)
                     }
                 }
@@ -322,7 +321,7 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
                 }
                 is SakugaVfxItem.CheckboxSlash -> {
                     if (item.checked) {
-                        // #1-269: 2 sweeping sakura crescents (150 & 110), 6 speed lines, 6 shards, dotted 唰!, kira sparkle at 0.38s
+                        // `#1-269` 勾选斩击：双交叉新月光弧、6 条速度线、6 枚碎屑、白边描底拟声词（`dotted = true`）与延迟闪星
                         drawSakugaSlash(t, item.cx, item.cy, len = 108f * dpScale, ang = -0.58f, life = 0.48f, thick = 13f * dpScale, col = SakugaColors.Accent)
                         drawSakugaSlash(t - 0.05f, item.cx, item.cy, len = 82f * dpScale, ang = 2.45f, life = 0.52f, thick = 10f * dpScale, col = SakugaColors.Primary)
                         drawSakugaLines(t, item.cx, item.cy, item.id + 1f, n = 6, dir = -0.6f, len = 44f * dpScale, spread = 24f * dpScale, life = 0.32f)
@@ -336,7 +335,7 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
                     }
                 }
                 is SakugaVfxItem.StormCompleteBurst -> {
-                    // #1-270 100% completion: 15-spike r=92 star, 11 shards, 7 puffs, 砰!
+                    // `#1-270` 进度满格爆发：15 尖刺星芒、11 枚碎屑、7 朵环形烟团与拟声词
                     drawSakugaBurst(t, item.cx, item.cy, item.id + 1f, r = 84f * dpScale, spikes = 15, life = 0.52f)
                     drawSakugaShards(t, item.cx, item.cy, item.id + 2f, n = 11, speed = 210f * dpScale, size = 5.5f * dpScale, life = 0.78f, dir = -PI.toFloat() / 2f, arc = TAU, grav = 420f * dpScale)
                     for (i in 0 until 7) {
@@ -352,7 +351,7 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
                     if (item.isDismiss) {
                         drawSakugaPuff(t, (item.leftX + item.rightX) / 2f, item.cy, item.id + 1f, n = 5, size = 13f * dpScale, vx = 0f, vy = -18f * dpScale, life = 0.65f)
                     } else {
-                        // #1-271 Landing: 9 speed lines shooting left, 3 dust puffs below, 4 shards, tremble arcs right, dotted 嗖!
+                        // `#1-271` 提示条冲刺刹停：左侧 9 条速度线、底部 3 团制动扬尘、右侧震颤弧与白边拟声词（`dotted = true`）
                         drawSakugaLines(t, item.leftX, item.cy, item.id + 1f, n = 9, dir = PI.toFloat(), len = 56f * dpScale, spread = 24f * dpScale, life = 0.34f)
                         drawSakugaPuff(t, item.leftX + 18f * dpScale, item.bottomY, item.id + 2f, n = 4, size = 10f * dpScale, vx = -34f * dpScale, vy = -12f * dpScale, life = 0.65f)
                         drawSakugaPuff(t, (item.leftX + item.rightX) / 2f, item.bottomY, item.id + 3f, n = 4, size = 9f * dpScale, vx = -14f * dpScale, vy = -10f * dpScale, life = 0.60f)
@@ -368,7 +367,7 @@ private fun SakugaVfxOverlayCanvas(controller: SakugaVfxController) {
 }
 
 // =============================================================================
-// Direct 1:1 Compose Canvas Ports of sakuga.js Cel-Shaded Drawing Primitives
+// 赛璐璐几何粒子绘制原语（与网页端 `sakuga.js` 保持一致）
 // =============================================================================
 
 internal fun DrawScope.drawSakugaShape(
@@ -859,8 +858,8 @@ internal fun DrawScope.drawSakugaSplash(
 }
 
 /**
- * Bold manga onomatopoeia SFX text (砰！ / 啪！ / 唰！ / 嗖—— / 轰隆隆 / 嗖！)
- * Matches sakuga.js spring(t, 0.2, 1, 520, 17) bounce-in, micro-jitter, thick outline, and optional comic halftone feel.
+ * 绘制粗体倾斜漫画拟声词（砰！/ 啪！/ 唰！/ 嗖—— / 轰隆隆 / 嗖！）。
+ * 含弹簧弹出、高频微颤动与加粗描边；开启 `dotted` 时叠加外圈白晕与樱粉字芯。
  */
 internal fun DrawScope.drawSakugaSfx(
     t: Float,
@@ -914,7 +913,7 @@ internal fun DrawScope.drawSakugaSfx(
 
     val baseline = -(strokePaint.ascent() + strokePaint.descent()) / 2f
     if (dotted) {
-        // Manga white shadow halo + dark ink border + vibrant sakura/lavender comic fill
+        // 白色外光晕 + 深靛蓝描边 + 樱粉字芯三层套印
         val outerHalo = Paint(strokePaint).apply {
             color = Color.White.toArgb()
             strokeWidth = fontSize * 0.28f

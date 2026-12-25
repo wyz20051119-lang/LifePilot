@@ -1,22 +1,21 @@
 /*
- * Motion Prompt Full Interactive Component Suite for Web · Sakuga Cel-Shaded Edition
- * Synchronized 100% with Android LifePilot v0.5.0 (all 18 Motion Prompt IDs)
+ * 网页端赛璐璐交互动效组件套件，与移动端 18 项 `Motion Prompt` 动效编号保持对齐。
  *
- * Preserved MIT Copyright Notices:
- * - #1-238 Dynamic Island (灵动岛展开)          — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-239 Stacked To-Do Tower (堆叠待办清单)    — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-241 Time Ruler Picker (惯性刻度尺)        — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-248 Liquid Create Menu (悬浮变形新增菜单)  — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-249 Action Node Card (自动化步骤卡)       — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-147 Gooey Trail (液态拖尾指示块)          — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-171 Thinking Orb: Working (思考球·运转)   — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-172 Thinking Orb: Searching (思考球·搜索) — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-173 Thinking Orb: Listening (思考球·聆听) — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-225 Scrub Number Input (拖拽数值输入框)   — MIT License (c) sadjjk (webfx.js)
- * - #2-130 Decision Tree Path (决策树高亮路径)   — MIT License (c) ai-martin-lau (vibefx.js)
- * - #1-088 Seamless Marquee (无缝活力跑马灯)     — MIT License (c) Shohei Ohtaki (lp.js)
+ * 保留原始 `MIT` 版权声明：
+ * - `#1-238` 灵动岛展开          — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-239` 堆叠待办清单        — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-241` 惯性刻度尺          — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-248` 悬浮变形新增菜单    — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-249` 自动化步骤卡        — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-147` 液态拖尾指示块      — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-171` 思考球·运转         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-172` 思考球·搜索         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-173` 思考球·聆听         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-225` 拖拽数值输入框      — `MIT` 协议 (c) `sadjjk` (`webfx.js`)
+ * - `#2-130` 决策树高亮路径      — `MIT` 协议 (c) `ai-martin-lau` (`vibefx.js`)
+ * - `#1-088` 无缝活力跑马灯      — `MIT` 协议 (c) `Shohei Ohtaki` (`lp.js`)
  *
- * Catalog & Chinese localization: showheyohtaki/motion-prompt & sadjjk/motion-prompt-zh (MIT)
+ * 动效目录与中文化参考：`showheyohtaki/motion-prompt` 与 `sadjjk/motion-prompt-zh`（`MIT` 协议）。
  */
 
 import { sakugaStage } from './sakuga-vfx.js';
@@ -40,7 +39,7 @@ const SK = {
 const isDark = () => document.documentElement.dataset.workspaceTheme === 'dark';
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
-// Precomputed 240 Fibonacci sphere points (#1-171 / #1-172)
+// 预计算 240 个斐波那契球面均匀分布采样点（用于 `#1-171` 运转球与 `#1-172` 搜索球）
 const FIB_POINTS = (() => {
   const n = 240;
   const ga = Math.PI * (3 - Math.sqrt(5));
@@ -52,6 +51,7 @@ const FIB_POINTS = (() => {
   });
 })();
 
+// 缓存画布布局尺寸 `800ms`，避免动画帧循环中频繁读取几何尺寸触发强制同步布局计算
 const _canvasSizeCache = new WeakMap();
 
 function prepCanvas(canvas) {
@@ -83,7 +83,7 @@ function prepCanvas(canvas) {
 }
 
 // =============================================================================
-// #1-171 / #1-172 / #1-173: 3D Dot-Matrix Thinking Orbs (Working/Searching/Listening)
+// `#1-171` / `#1-172` / `#1-173`：三维点阵思考球（运转 / 搜索 / 聆听三种状态）
 // =============================================================================
 
 function drawThinkingOrb(canvas, nowSec) {
@@ -102,7 +102,7 @@ function drawThinkingOrb(canvas, nowSec) {
 
   ctx.clearRect(0, 0, w, h);
 
-  // Cel-shaded backdrop circle
+  // 赛璐璐描边底圆
   ctx.beginPath();
   ctx.arc(cx, cy, radius * 1.18, 0, TAU);
   ctx.fillStyle = dark ? SK.darkCard : SK.white;
@@ -112,7 +112,7 @@ function drawThinkingOrb(canvas, nowSec) {
   ctx.stroke();
 
   if (mode === 'listening') {
-    // #1-173: 11 latitude acoustic rings (36 pts/ring) reactive to amplitude
+    // `#1-173` 聆听模式：11 圈纬线声波点环（每圈 36 点），半径随实时音量振幅波动
     const amp = Number(canvas.dataset.amp || 0.25);
     const active = canvas.dataset.active === 'true';
     const waveAmp = active ? (0.14 + amp * 0.26) : 0.06;
@@ -175,7 +175,7 @@ function drawThinkingOrb(canvas, nowSec) {
   ctx.globalAlpha = 1;
 
   if (mode === 'searching') {
-    // #1-172: Scanning meridian sweeping at 2x speed
+    // `#1-172` 搜索模式：经线扫描光弧以 2 倍角速度掠过球面
     ctx.beginPath();
     for (let step = 0; step <= 24; step++) {
       const lat = -Math.PI / 2 + (step / 24) * Math.PI;
@@ -192,7 +192,7 @@ function drawThinkingOrb(canvas, nowSec) {
     ctx.stroke();
     ctx.globalAlpha = 1;
   } else {
-    // #1-171: 3 tilted particle orbits (0.35, 1.05, -0.6 rad; 1.14x R; 8 pts x 5 trails)
+    // `#1-171` 运转模式：3 条不同倾角的环绕粒子轨道（每条 8 颗粒子、5 节渐隐尾迹）
     const orbits = [
       [0.35, 1, SK.accent],
       [1.05, 2, SK.line],
@@ -223,7 +223,7 @@ function drawThinkingOrb(canvas, nowSec) {
 }
 
 // =============================================================================
-// #1-088: Seamless Youth Marquee (无缝活力跑马灯)
+// `#1-088`：无缝循环跑马灯条带
 // =============================================================================
 
 function drawYouthMarquee(canvas, nowSec) {
@@ -264,7 +264,7 @@ function drawYouthMarquee(canvas, nowSec) {
 }
 
 // =============================================================================
-// #2-130: Decision Tree Path (决策树高亮路径)
+// `#2-130`：排程策略决策树高亮路径与叶节点描边动画
 // =============================================================================
 
 const treeState = new WeakMap();
@@ -373,7 +373,7 @@ function drawDecisionTree(canvas, nowMs) {
 }
 
 // =============================================================================
-// #1-147: Gooey Trail Droplet behind .home-dock-selection on tab transitions
+// `#1-147`：侧栏导航切换时跟随在选中胶囊后方的液态拖尾水滴
 // =============================================================================
 
 export function emitDockGooeyTrail(fromRect, toRect) {
@@ -385,7 +385,7 @@ export function emitDockGooeyTrail(fromRect, toRect) {
   if (distTotal < 8) return;
 
   sakugaStage.push(0.46, (ctx, t) => {
-    // Lead reaches target in ~0.34s; trailing blob lags 0.09s behind (#1-147)
+    // 前沿在约 `0.34s` 抵达目标，尾部水滴滞后 `0.09s` 追赶
     const ease = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
     const leadP = ease(clamp(t / 0.34));
     const trailP = ease(clamp((t - 0.09) / 0.34));
@@ -396,7 +396,7 @@ export function emitDockGooeyTrail(fromRect, toRect) {
     const r = clamp(6 + gap * 0.22, 5, 15);
 
     ctx.save();
-    // Gooey concave neck bridge
+    // 连接前沿与尾部水滴的液态颈部连线
     ctx.beginPath();
     ctx.moveTo(cx, leadY);
     ctx.lineTo(cx, trailY);
@@ -406,7 +406,7 @@ export function emitDockGooeyTrail(fromRect, toRect) {
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Trailing sakura droplet with crisp ink outline
+    // 带深色描边的尾部圆水滴
     ctx.globalAlpha = 1;
     ctx.beginPath();
     ctx.arc(cx, trailY, r, 0, TAU);
@@ -420,7 +420,7 @@ export function emitDockGooeyTrail(fromRect, toRect) {
 }
 
 // =============================================================================
-// #1-239: Stacked To-Do Tower Exit + Gravity Drop Bounce Animation
+// `#1-239`：优先待办卡片完成时向右倾斜滑出，上方卡片按重力下落并回弹两次
 // =============================================================================
 
 export function animatePriorityBrickExit(row, onDone) {
@@ -445,7 +445,7 @@ export function animatePriorityBrickExit(row, onDone) {
       onDone();
       return;
     }
-    // #1-239 Gravity drop g = 1800 px/s² with 0.32 bounce restitution
+    // 重力加速度取 `1800 px/s²`，碰撞恢复系数取 `0.32`，两次回弹后复位并触发状态更新
     let y = 0;
     let vy = 0;
     let bounces = 0;
@@ -473,7 +473,7 @@ export function animatePriorityBrickExit(row, onDone) {
 }
 
 // =============================================================================
-// #1-241: Time Ruler Picker (惯性刻度时间尺)
+// `#1-241`：惯性刻度时间尺（全天按 15 分钟划分为 `0..95` 共 96 个刻度步）
 // =============================================================================
 
 function parseInputHM(input) {
@@ -550,7 +550,7 @@ function hydrateTimeRuler(host) {
       }
     }
     ctx.globalAlpha = 1;
-    // Fixed sakura center needle
+    // 居中固定指针针头
     ctx.beginPath();
     ctx.moveTo(cx, 15);
     ctx.lineTo(cx, h);
@@ -594,7 +594,7 @@ function hydrateTimeRuler(host) {
   const endDrag = () => {
     if (!dragging) return;
     dragging = false;
-    // #1-241 Inertia coast + snap to nearest 15-min mark
+    // 松手后按末速度做惯性滑行预测，并吸附到最近的 15 分钟整刻度
     const projected = clamp(Math.round(stepVal - velocity * 8), 0, 95);
     const startVal = stepVal;
     const startMs = performance.now();
@@ -627,7 +627,7 @@ function hydrateTimeRuler(host) {
 }
 
 // =============================================================================
-// #1-225: Scrub Number Field (橡皮筋拖拽数值框)
+// `#1-225`：橡皮筋阻尼拖拽数值输入框
 // =============================================================================
 
 function hydrateScrubField(host) {
@@ -669,7 +669,7 @@ function hydrateScrubField(host) {
     });
   });
 
-  // #1-225 Rubber-band formula r(d) = 40*(1 - 1/(1+|d|/80)) + e^(-9t)*cos(18t) rebound
+  // 超出上下界时按双曲阻尼公式产生橡皮筋拉伸偏移，松手后按指数衰减余弦曲线回弹
   const rubber = d => 40 * (1 - 1 / (1 + Math.abs(d) / 80)) * Math.sign(d);
   let dragging = false;
   let startX = 0;
@@ -730,7 +730,7 @@ function hydrateScrubField(host) {
 }
 
 // =============================================================================
-// Global RAF Loop for Orbs (#1-171..173), Marquees (#1-088), Decision Trees (#2-130)
+// 思考球（`#1-171..173`）、跑马灯（`#1-088`）与决策树（`#2-130`）全局统一帧循环
 // =============================================================================
 
 let loopRaf = 0;
@@ -738,7 +738,7 @@ let lastFrameMs = 0;
 
 function tickMotionCanvases(nowMs) {
   loopRaf = 0;
-  // Throttle ambient decorative canvases to smooth ~32fps to cut idle CPU/GPU usage by >60%
+  // 将常驻装饰画布帧率限制在约 `32fps`（帧间隔至少 `30ms`），降低空闲页面处理器与显卡负载
   if (nowMs - lastFrameMs < 30) {
     if (!reducedMotion.matches && !document.hidden) {
       loopRaf = requestAnimationFrame(tickMotionCanvases);
@@ -775,7 +775,7 @@ export function installSakugaMotionSuite() {
   if (motionInstalled) return;
   motionInstalled = true;
 
-  // #1-248 Liquid Create Menu toggle & outside-click dismiss
+  // `#1-248` 速创悬浮菜单展开收起与外部点击关闭
   document.addEventListener('click', event => {
     const trigger = event.target.closest('[data-liquid-create-trigger]');
     if (trigger) {
@@ -802,7 +802,7 @@ export function installSakugaMotionSuite() {
       });
     }
 
-    // #1-249 Action Node Card fan-out toggle
+    // `#1-249` 步骤引导卡点击切换操作按钮展开态
     const nodeCard = event.target.closest('.sakuga-node-card');
     if (nodeCard && !event.target.closest('.sakuga-node-act')) {
       nodeCard.classList.toggle('is-fanned');

@@ -1,11 +1,4 @@
-"""Full-workspace DeepSeek Tool-Calling AI Assistant ("拾序 · 小序领航员").
-
-Architectural Inspiration (MIT / Apache-2.0):
-- CopilotKit (https://github.com/CopilotKit/CopilotKit): three-layer workspace context,
-  executable app actions, client-side UI commands, and inline action receipt pills.
-- DeepSeek OpenAI-Compatible Function Calling Agent Loop: multi-round `tools` + `role: "tool"`
-  execution reusing the workspace's configured `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL`.
-"""
+"""全站工具调用智能管家（“拾序 · 小序”），基于实时工作空间快照与多轮 `Function Calling` 直接执行任务、排程与界面导航操作。"""
 from __future__ import annotations
 
 import json
@@ -227,6 +220,7 @@ def _fmt_local(iso_val: str | None, tz: ZoneInfo) -> str | None:
 
 
 def _find_task(conn, ref: str):
+    """按 `UUID` 精确匹配、标题完全一致匹配或标题子串匹配依次查找目标任务。"""
     cleaned = (ref or '').strip()
     if not cleaned:
         return None
@@ -249,6 +243,7 @@ def _find_task(conn, ref: str):
 
 
 def _build_workspace_snapshot(conn, tz: ZoneInfo, today_day: str | None) -> str:
+    """汇总当前本地时间、待办与逾期统计、近期固定日程及生效排程概况，供大模型系统提示词使用。"""
     now_local = datetime.now(tz)
     target_day = today_day or now_local.date().isoformat()
     tasks = conn.execute('SELECT id, data, created_at FROM tasks ORDER BY created_at DESC LIMIT 35').fetchall()
@@ -316,6 +311,7 @@ def _execute_tool(
     actions_executed: list[dict[str, Any]],
     client_commands: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], bool]:
+    """执行指定名称的应用工具，同步更新数据库并收集前端动作回执标签与视图跳转指令。"""
     mutated = False
     try:
         if name == 'create_task':
@@ -552,6 +548,7 @@ _ASSISTANT_HTTP_CLIENT: httpx.Client | None = None
 
 
 def _call_deepseek_with_tools(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """调用支持 `tools` 参数的 `OpenAI` 兼容聊天接口，复用全局 `HTTP` 客户端减少连接建立开销。"""
     global _ASSISTANT_HTTP_CLIENT
     if not is_llm_configured():
         return None
@@ -590,13 +587,14 @@ def _local_fallback_reply(
     actions_executed: list[dict[str, Any]],
     client_commands: list[dict[str, Any]],
 ) -> tuple[str, bool]:
+    """未配置大模型或远程调用失败时的本地意图匹配回退逻辑，按关键词直接驱动工具与离线解析器。"""
     from .copilot import recommend_next_action
     from .parser import extract as extract_candidates
 
     text = user_msg.strip()
     mutated = False
 
-    # 1. Smart Next-Action Advisor ("我现在最该做什么")
+    # 1. 下一步行动推荐意图
     if any(k in text for k in ('最该做', '下一步', '现在做什么', '先做什么', '推荐任务', '决策')):
         rec = recommend_next_action(tz.key)
         primary = rec.get('primary')
@@ -608,17 +606,17 @@ def _local_fallback_reply(
             ), False
         return f"{rec['free_window_label']}，目前没有积压待办，可以安心休息或记一条新想法～", False
 
-    # 2. Map / Route navigation
+    # 2. 地图规划与顺路路线导航意图
     if any(k in text for k in ('地图', '路线', '顺路导航', '定位')):
         _execute_tool('open_workspace_view', {'target': 'map'}, tz, today_day, actions_executed, client_commands)
         return '马上带你打开「地图规划」，可以直接查看当前定位并一键计算多任务最高效率顺路路线！', False
 
-    # 3. Disruption / reschedule
+    # 3. 突发变动与动态重排意图
     if any(k in text for k in ('突发', '临时有事', '改期', '推迟', '延后')):
         _execute_tool('open_workspace_view', {'target': 'disruption'}, tz, today_day, actions_executed, client_commands)
         return '已为你打开「突发变动重排」工作台，直接说一声哪里变动了就能自动生成双策略重排方案！', False
 
-    # 4. Daily Summary / Review / Insights (MUST check BEFORE create-task keywords!)
+    # 4. 每日总结与复盘统计意图（须在新建任务关键词之前优先匹配）
     if any(k in text for k in ('总结', '复盘', '统计', '汇报', '重点', '安排建议')):
         res, _ = _execute_tool('get_daily_insights', {}, tz, today_day, actions_executed, client_commands)
         ins = res.get('insights') or {}
@@ -632,25 +630,25 @@ def _local_fallback_reply(
             f"{advice}"
         ).strip(), False
 
-    # 5. Focus timer
+    # 5. 番茄专注计时器启动意图
     if any(k in text for k in ('专注', '番茄', '计时')):
         m = re.search(r'(\d+)\s*分钟', text)
         mins = int(m.group(1)) if m else 25
         _execute_tool('start_focus_timer', {'minutes': mins}, tz, today_day, actions_executed, client_commands)
         return f'好嘞！已经为你拉起 {mins} 分钟沉浸专注计时，先把手机放远一点，冲！', False
 
-    # 6. Generate daily schedule plan
+    # 6. 今日排程方案生成意图
     if any(k in text for k in ('排程', '规划', '安排今天', '生成计划', '时间线')):
         res, mutated = _execute_tool('generate_schedule_plan', {'auto_confirm': False}, tz, today_day, actions_executed, client_commands)
         return f"已经帮你生成一份时空顺路排程方案（安排 {res.get('scheduled_count', 0)} 项），带你去「生活计划」核对一下！", mutated
 
-    # 7. Calendar / Timetable
+    # 7. 周日历与课表导入跳转意图
     if any(k in text for k in ('日历', '课表')):
         target = 'timetable' if any(k in text for k in ('拍', '导入', '识别')) else 'calendar'
         _execute_tool('open_workspace_view', {'target': target}, tz, today_day, actions_executed, client_commands)
         return '已为你打开课表导入工作台（支持 2D OCR 与 .ics / .csv / WakeUp 文件精准导入）！' if target == 'timetable' else '马上带你去看周日历安排！', False
 
-    # 8. Smart natural-language task creation (uses parser.py to extract deadline/location/duration/priority!)
+    # 8. 自然语言新建任务意图（调用离线解析器提取截止时间、地点、预计耗时与优先级）
     if any(k in text for k in ('新建', '添加任务', '记一条', '帮我记', '创建任务', '新增')):
         cleaned = re.sub(r'^(帮我|请)?(新建|添加|记一条|记住|创建|新增)(一条|一个)?(任务|待办)?[：:，,\s]*', '', text).strip()
         if cleaned:
@@ -679,6 +677,7 @@ def _local_fallback_reply(
 
 @router.post('/assistant/chat')
 def assistant_chat(body: AssistantChatRequest):
+    """智能管家对话主接口：注入实时工作空间快照后运行最多 3 轮工具调用，无可用模型时自动切换本地规则回复。"""
     tz = ZoneInfo(body.timezone)
     actions_executed: list[dict[str, Any]] = []
     client_commands: list[dict[str, Any]] = []

@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端全局色彩体系与排版字阶定义。
+ * 提供浅色手绘纸张与深色午夜靛蓝两套赛璐璐调色盘，并通过 `LocalGlassPalette` 向下层 `Compose` 组件树分发。
+ */
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -46,28 +51,28 @@ data class GlassPalette(
     val meshOrbHighlight: Color
 )
 
-// Sakuga Manga-Pop Palette (harmonized with Motion Prompt #1-266..#1-271)
+// 浅色赛璐璐漫画配色（与网页端 `#1-266` 至 `#1-271` 动效色板对齐）
 val LightGlassPalette = GlassPalette(
     isDark = false,
-    paperCanvas = Color(0xFFF7F6FC),     // Sakuga drawing paper white
-    carbonInk = Color(0xFF1D1A4A),       // Deep indigo comic ink
-    mutedInk = Color(0xFF6B6699),        // Violet-slate secondary ink
-    fogBlue = Color(0xFF5A4FD8),         // Primary anime violet-indigo
+    paperCanvas = Color(0xFFF7F6FC),     // 浅色画纸底色
+    carbonInk = Color(0xFF1D1A4A),       // 深靛蓝主墨色
+    mutedInk = Color(0xFF6B6699),        // 紫灰辅助字色
+    fogBlue = Color(0xFF5A4FD8),         // 靛紫主强调色
     fogBlueHover = Color(0xFF453BB8),
     fogBlueSoft = Color(0xFFE7E4FF),
-    cardFill = Color(0xFFFFFFFF),        // Crisp comic card white
+    cardFill = Color(0xFFFFFFFF),        // 纯白卡片底色
     cardFillStrong = Color(0xFFFFFFFF),
     dockFill = Color(0xFFFFFFFF),
     inputFill = Color(0xFFF7F6FC),
     sheenTop = Color(0x66FFFFFF),
     sheenBottom = Color(0x18B8B3FF),
-    rimTop = Color(0xFF1D1A4A),          // Crisp comic ink outline
+    rimTop = Color(0xFF1D1A4A),          // 卡片描边墨色
     rimBottom = Color(0xFF5A4FD8),
     hairline = Color(0x2A5A4FD8),
-    pillActiveFill = Color(0xFFFF5FA8),  // Vibrant sakura-magenta active capsule!
+    pillActiveFill = Color(0xFFFF5FA8),  // 选中态樱粉胶囊填充色
     pillActiveBorder = Color(0xFF1D1A4A),
     tintWash = Color(0x188F8DF7),
-    shadowTint = Color(0xFFB8B3FF),      // Solid cel-shade lavender offset shadow
+    shadowTint = Color(0xFFB8B3FF),      // 赛璐璐硬边薰衣草偏移投影色
     successText = Color(0xFF1B6B4D),
     successBg = Color(0x2626B87A),
     warningText = Color(0xFFC23B7A),
@@ -79,7 +84,7 @@ val LightGlassPalette = GlassPalette(
 
 val DarkGlassPalette = GlassPalette(
     isDark = true,
-    paperCanvas = Color(0xFF12102B),     // Midnight manga indigo
+    paperCanvas = Color(0xFF12102B),     // 深色午夜靛蓝画布底色
     carbonInk = Color(0xFFF7F6FC),
     mutedInk = Color(0xFFB8B3DF),
     fogBlue = Color(0xFF9C98FF),
@@ -163,10 +168,7 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFFE4EC)
 )
 
-// Apple HIG (SF Pro / PingFang SC) & Linear-inspired editorial typography scale:
-// - Unified clean SansSerif for all UI & numerals with OpenType tabular figures ("tnum")
-// - Restrained SemiBold hierarchy (avoids heavy CJK Bold ink-bleed on translucent glass)
-// - includeFontPadding = false for crisp iOS-grade optical vertical centering inside glass pills
+// 全局无衬线字阶规范：开启等宽表格数字（`tnum`）保证倒计时不抖动，关闭 `includeFontPadding` 实现胶囊内视觉垂直居中
 @Suppress("DEPRECATION")
 private val CrispPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 

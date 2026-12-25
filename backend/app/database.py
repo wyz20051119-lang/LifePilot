@@ -1,4 +1,4 @@
-"""Lightweight thread-safe PostgreSQL connection pool keyed by DATABASE_URL."""
+"""按 `DATABASE_URL` 分桶的轻量线程安全 `PostgreSQL` 连接池。"""
 from __future__ import annotations
 
 import os
@@ -15,6 +15,7 @@ _MAX_IDLE_PER_DSN = 6
 
 
 def _acquire_raw(dsn: str) -> psycopg.Connection:
+    """优先从对应连接串的空闲队列尾部取出健康连接；队列为空或连接失效时新建连接。"""
     with _POOL_LOCK:
         bucket = _POOLS.get(dsn)
         while bucket:
@@ -25,6 +26,7 @@ def _acquire_raw(dsn: str) -> psycopg.Connection:
 
 
 def _release_raw(dsn: str, conn: psycopg.Connection, reusable: bool) -> None:
+    """归还可用连接至空闲队列（单连接串最多保留 6 条）；不可复用、已损坏或超出上限时直接关闭。"""
     if not reusable or conn.closed or conn.broken:
         try:
             conn.close()
@@ -44,7 +46,7 @@ def _release_raw(dsn: str, conn: psycopg.Connection, reusable: bool) -> None:
 
 @contextmanager
 def connect():
-    """Context-managed pooled DB connection with identical commit/rollback semantics to psycopg.connect()."""
+    """提供与 `psycopg.connect()` 提交和回滚语义一致的池化数据库连接上下文。"""
     dsn = os.environ['DATABASE_URL']
     conn = _acquire_raw(dsn)
     reusable = True
@@ -53,6 +55,7 @@ def connect():
         if not conn.closed and not conn.autocommit:
             conn.commit()
     except Exception:
+        # 异常退出时尝试回滚未提交事务；回滚失败或连接异常关闭则禁止放回连接池
         if not conn.closed and not conn.autocommit:
             try:
                 conn.rollback()

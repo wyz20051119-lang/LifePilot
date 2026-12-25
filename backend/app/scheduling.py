@@ -1,4 +1,4 @@
-"""Spatio-temporal constraint & errand-chaining scheduler with rest-hours and venue-hours awareness."""
+"""时空约束与同地点顺路连办排程引擎，兼顾夜间作息避让、场馆开放时段与局部微调稳定性。"""
 from __future__ import annotations
 
 import re
@@ -24,6 +24,7 @@ def time(value: str) -> datetime:
 
 
 def venue_rule(location: str | None) -> tuple[str, tuple[int, int], tuple[int, int], str] | None:
+    """根据地点文本匹配预置校园或生活场馆的开放时间规则。"""
     if not location:
         return None
     text = location.strip()
@@ -37,6 +38,7 @@ def venue_rule(location: str | None) -> tuple[str, tuple[int, int], tuple[int, i
 
 
 def normalize_zone(location: str | None) -> str | None:
+    """提取任务所属空间分区名称，剥离具体楼层与房间号以便识别同区域顺路事项。"""
     if not location:
         return None
     text = location.strip()
@@ -58,6 +60,7 @@ def _iter_local_dates(start_utc: datetime, end_utc: datetime, local_tz):
 
 
 def _quiet_intervals(start_utc: datetime, end_utc: datetime, local_tz) -> list[tuple[datetime, datetime]]:
+    """计算排程区间内每天 `23:00` 至次日 `08:00` 的夜间静默休息时间段。"""
     intervals: list[tuple[datetime, datetime]] = []
     for day in _iter_local_dates(start_utc, end_utc, local_tz):
         morning_start = datetime(day.year, day.month, day.day, 0, 0, tzinfo=local_tz).astimezone(timezone.utc)
@@ -80,13 +83,14 @@ def _daytime_minutes(start_utc: datetime, end_utc: datetime, quiet: list[tuple[d
 
 
 def _within_venue_hours(begin_utc: datetime, finish_utc: datetime, rule, local_tz) -> bool:
+    """校验候选起止时刻是否处于场馆单日营业时段内。"""
     if rule is None:
         return True
     _, (open_h, open_m), (close_h, close_m), _ = rule
     b_local = begin_utc.astimezone(local_tz)
     f_local = finish_utc.astimezone(local_tz)
     if b_local.date() != f_local.date():
-        # Allow finishing exactly at midnight only if close_h == 24 (not used here)
+        # 跨自然日的时段直接判定为超出单日场馆开放窗口
         return False
     open_dt = datetime(b_local.year, b_local.month, b_local.day, open_h, open_m, tzinfo=local_tz)
     close_dt = datetime(b_local.year, b_local.month, b_local.day, close_h, close_m, tzinfo=local_tz)
@@ -115,6 +119,7 @@ def _simulate_schedule(
     buffer: timedelta,
     local_tz,
 ) -> tuple[list[dict], list[dict]]:
+    """在固定日程、夜间休息、场馆时段与跨区移动缓冲约束下，按给定顺序贪心搜索最早可行时段。"""
     placed: list[tuple[datetime, datetime, str | None, dict]] = []
     unscheduled: list[dict] = []
 
@@ -152,6 +157,7 @@ def _simulate_schedule(
         zone = normalize_zone(task.get('location'))
         rule = venue_rule(task.get('location'))
 
+        # 枚举所有紧贴约束边界的候选起点；相邻任务位于同一空间分区时免除移动缓冲以顺路连办
         candidate_starts = {start}
         for _, fr in fixed_buffered:
             if start <= fr <= limit - length:
@@ -215,7 +221,7 @@ def _simulate_schedule(
 
 
 def _zone_clustered_order(base_order: list[dict]) -> list[dict]:
-    """Pull same-zone errands together starting from each cluster's earliest-deadline anchor."""
+    """以各分区最早截止的任务为锚点，将同分区的后续任务聚拢相邻排列以促成顺路连办。"""
     remaining = list(base_order)
     result: list[dict] = []
     while remaining:
@@ -231,6 +237,7 @@ def _zone_clustered_order(base_order: list[dict]) -> list[dict]:
 
 
 def _score_schedule(items: list[dict], unscheduled: list[dict], tasks_by_id: dict[str, dict], old_items: dict[str, dict]) -> tuple:
+    """生成候选排程多维评分元组：优先减少高优与带截止任务的漏排，再比拼排出数量、节省缓冲与原计划改动幅度。"""
     high_unscheduled = sum(1 for item in unscheduled if tasks_by_id[item['task_id']]['priority'] == 'high')
     deadline_unscheduled = sum(1 for item in unscheduled if tasks_by_id[item['task_id']].get('deadline'))
     saved_buffer = sum(item.get('buffer_saved_minutes', 0) for item in items)
@@ -246,17 +253,19 @@ def _score_schedule(items: list[dict], unscheduled: list[dict], tasks_by_id: dic
 
 
 def _resolve_local_tz(settings: dict, raw_start: datetime):
+    """确定排程使用的本地时区：优先取显式时区名，其次取起始时间偏移量，纯 `UTC` 输入默认按 `Asia/Shanghai` 解释。"""
     tz_name = settings.get('timezone')
     if tz_name:
         return ZoneInfo(tz_name)
     offset = raw_start.utcoffset()
     if offset is not None and offset != timedelta():
         return raw_start.tzinfo
-    # Legacy clients using JS .toISOString() emit UTC 'Z' without local offset; default to Asia/Shanghai.
+    # 旧版前端 `.toISOString()` 会发送不带本地偏移的 `Z` 结尾时间，默认回退到 `Asia/Shanghai`
     return ZoneInfo('Asia/Shanghai')
 
 
 def build_plan(tasks, events, settings, base=None, now=None, preserve=True):
+    """构建排程方案：开启保留模式时先冻结仍满足约束的既有安排，再对比多种启发式任务序列选出最优解。"""
     now = now or datetime.now(timezone.utc)
     rounded = now.replace(second=0, microsecond=0) + (timedelta(minutes=1) if now.second or now.microsecond else timedelta())
     raw_start = datetime.fromisoformat(settings['start_at'])
@@ -275,7 +284,7 @@ def build_plan(tasks, events, settings, base=None, now=None, preserve=True):
     tasks_by_id = dict(pending)
     old_items = {item['task_id']: item for item in (base or {}).get('items', [])}
 
-    # Step 1: In preserve=True mode, freeze feasible old slots first (minimal perturbation guarantee).
+    # 第一步：在 `preserve=True` 局部微调模式下优先冻结仍合法的原计划时段，尽可能减少时间线变动
     frozen: list[tuple[dict, datetime, datetime]] = []
     if preserve:
         frozen_zones: list[tuple[datetime, datetime, str | None]] = []

@@ -1,7 +1,6 @@
 /*
- * Sakuga Full-Workspace AI Pilot ("拾序 · 小序 AI 领航员")
- * Powered by backend DeepSeek Function Calling (/assistant/chat).
- * Architectural inspiration: CopilotKit (MIT) inline action receipts + client UI commands.
+ * 全站嵌入式领航助手（小序 `AI`），对接后端 `/assistant/chat` 工具调用接口。
+ * 渲染对话气泡、操作回执按钮与后续追问建议，并执行后端返回的客户端界面指令。
  */
 
 const STORAGE_KEY = 'lifepilot.ai.history.v1';
@@ -14,6 +13,7 @@ const DEFAULT_PROMPTS = [
   { label: '开启 25 分钟专注', prompt: '帮我开启 25 分钟沉浸专注计时', tone: 'lavender' }
 ];
 
+// 仅在当前浏览器会话中保留最近 16 条对话消息，控制上下文长度并防止刷新丢失
 function loadSavedHistory() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -34,6 +34,7 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+// 先转义 `HTML` 特殊字符，再转换加粗、行内代码与换行，防止模型输出注入标签
 function formatReplyMarkdown(text) {
   const safe = escapeHtml(text || '');
   return safe
@@ -44,6 +45,7 @@ function formatReplyMarkdown(text) {
 }
 
 export function createWebAssistant({ api, state, load, loadPlans, show, openQuick, copilot, setNotice, render, timezone, icon }) {
+  // 助手对话状态：存在历史记录时默认展开对话区，`busy` 期间锁定输入框与快捷指令按钮
   const saved = loadSavedHistory();
   const aiState = {
     messages: saved,
@@ -133,6 +135,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     });
   }
 
+  // 执行后端随响应下发的前端联动指令（开启专注计时、跨页跳转、唤起工具弹窗）
   function applyClientCommands(commands) {
     for (const cmd of commands || []) {
       if (cmd.type === 'start_focus') {
@@ -152,6 +155,7 @@ export function createWebAssistant({ api, state, load, loadPlans, show, openQuic
     }
   }
 
+  // 携带最近 10 条历史与当前页面上下文请求助手接口；若后端修改了工作台数据则刷新任务与计划
   async function sendMessage(rawText) {
     const text = String(rawText || '').trim();
     if (!text || aiState.busy) return;

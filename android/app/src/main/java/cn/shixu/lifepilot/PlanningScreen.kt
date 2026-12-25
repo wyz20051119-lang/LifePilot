@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 生活计划页面（`PlanningScreen`）。
+ * 提供排程时段与任务间缓冲配置、双策略排程方案（保留原序 / 全局重排）对比确认、未排入原因查看及固定日程增删改与写入系统日历。
+ */
+
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.foundation.BorderStroke
@@ -393,7 +398,7 @@ private fun PlanCard(plan: JSONObject, proposal: Boolean, vm: PilotViewModel) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("选一种排法", style = MaterialTheme.typography.titleSmall, color = glass.carbonInk)
                     Text("对比两种排法，点确认后才生效。", style = MaterialTheme.typography.bodySmall, color = glass.mutedInk)
-                    // #2-130 Decision Tree Path lighting up the chosen planning branch in gold & sakura!
+                    // `#2-130` 决策树路径高亮横幅，随所选排程策略切换金色与樱粉分支动画
                     SakugaDecisionTreeBanner(selectedStrategyKey = selectedOption)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         alternatives.forEach { alt ->

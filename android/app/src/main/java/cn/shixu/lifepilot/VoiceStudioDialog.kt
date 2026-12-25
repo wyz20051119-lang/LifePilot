@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端沉浸式语音录入弹窗（`VoiceStudioDialog`）。
+ * 优先使用应用内 `SpeechRecognizer` 实时流式识别中文并驱动三维点阵声波球与对称频谱条；设备不支持后台直连识别时退回系统听写弹窗。
+ */
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -55,8 +60,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Native Android 13+ AGSL GPU shader for the iOS 26 Siri-inspired Liquid Glass Voice Orb.
- * Swirls pearlescent fog-blue, glacial cyan, and silver-white liquid caustics reactive to live voice amplitude.
+ * `Android 13+` 原生 `AGSL` 液态声球着色器源码，按实时语音振幅扭曲珠光冰蓝与深海蓝光斑。
  */
 private const val IOS_VOICE_ORB_AGSL = """
 uniform float2 resolution;
@@ -111,7 +115,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
     val context = LocalContext.current
     val glass = LocalGlassPalette.current
 
-    var mode by remember(vm.voiceStudioMode) { mutableStateOf(vm.voiceStudioMode) } // "inbox" | "disruption"
+    var mode by remember(vm.voiceStudioMode) { mutableStateOf(vm.voiceStudioMode) } // `"inbox"` | `"disruption"`
     var transcript by remember(vm.showVoiceStudio) { mutableStateOf(vm.voiceStudioInitialText) }
     var partialText by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(false) }
@@ -126,7 +130,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
         label = "voiceAmp"
     )
 
-    // Recording duration ticker
+    // 聆听计时器：录音期间每秒递增已录制时长，停止后将振幅归零
     LaunchedEffect(isListening) {
         if (isListening) {
             listeningSeconds = 0
@@ -139,7 +143,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
         }
     }
 
-    // Fallback system recognizer launcher if device lacks headless service
+    // 设备缺少免弹窗语音服务时的系统听写备选启动器
     val fallbackSystemVoice = rememberVoiceInputLauncher(
         prompt = if (mode == "disruption") "说出突发变动…" else "随口说出今天要办的事…",
         onTextResult = { spoken ->
@@ -181,7 +185,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    // Android rmsdB typically ranges ~ -2..10 dB
+                    // 系统返回的 `rmsdB` 通常落在 `-2..10 dB` 区间，线性归一化到 `0.06..1.0` 供声波球驱动动画
                     val normalized = ((rmsdB + 2f) / 11f).coerceIn(0.06f, 1f)
                     rawAmp = normalized
                 }
@@ -271,7 +275,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
         }
     }
 
-    // Cleanly release SpeechRecognizer when overlay closes
+    // 弹窗销毁时取消并释放底层 `SpeechRecognizer`，防止麦克风句柄泄漏
     DisposableEffect(Unit) {
         onDispose {
             runCatching {
@@ -316,7 +320,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Header: Live status pill + Close button
+                // 顶栏：实时录音状态圆点、计时标题与关闭按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -342,7 +346,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                     ) { Text("关闭", color = glass.mutedInk) }
                 }
 
-                // Mode selector: Extract Tasks vs Disruption Rescue
+                // 模式分段切换：随口记待办 / 突发一句话调整
                 GlassSegmentedSwitch(
                     options = listOf("inbox" to "随口记待办", "disruption" to "突发一句话调整"),
                     selectedKey = mode,
@@ -351,14 +355,14 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Centerpiece iOS 26 Liquid Glass Fluid Voice Orb
+                // 核心声波交互球
                 LiquidVoiceOrb(
                     isListening = isListening,
                     amplitude = smoothAmp,
                     onClick = { requestAndToggleListening() }
                 )
 
-                // Live 16-bar symmetric Liquid Glass Sound Spectrum
+                // 实时对称声波频谱柱
                 LiquidVoiceWaveformBars(
                     isListening = isListening,
                     amplitude = smoothAmp
@@ -370,7 +374,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                     color = if (isListening) glass.fogBlue else glass.mutedInk
                 )
 
-                // Live streaming & editable Liquid Glass transcript box
+                // 流式追加且支持手动修改的语音转写文本框
                 OutlinedTextField(
                     value = displayTranscript,
                     onValueChange = {
@@ -396,7 +400,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = glass.warningText)
                 }
 
-                // Quick spoken examples strip (1-tap fill for quiet-room demoing)
+                // 快捷口语示例条：不便发声时一键填入典型语料体验解析
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -438,7 +442,7 @@ fun VoiceStudioDialog(vm: PilotViewModel) {
                     }
                 }
 
-                // Footer controls
+                // 底部操作栏：清空/系统听写与提交按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -507,8 +511,7 @@ private fun VoiceLiveDot(active: Boolean) {
 }
 
 /**
- * Interactive 188dp Sakuga Cel-Shaded 3D Acoustic Dot-Matrix Voice Orb (#1-173 Thinking Orb: Listening)
- * paired with expanding sakura-violet shockwave rings and tactile mic/stop badge.
+ * 直径 `188.dp` 的赛璐璐三维点阵语音球（`#1-173` 聆听模式），外圈附带 3 层扩散声波环与中心录停徽章。
  */
 @Composable
 private fun LiquidVoiceOrb(
@@ -551,7 +554,7 @@ private fun LiquidVoiceOrb(
         modifier = Modifier.size(188.dp),
         contentAlignment = Alignment.Center
     ) {
-        // 3 expanding cel-shaded sakura-violet acoustic ripple rings
+        // 外围 3 圈随音量振幅向外扩散的樱粉与靛紫交替声波环
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseR = size.minDimension * 0.36f
@@ -569,7 +572,7 @@ private fun LiquidVoiceOrb(
             }
         }
 
-        // Core #1-173 3D latitude dot-matrix listening orb + cel-shaded center mic/stop button
+        // `#1-173` 三维纬线点阵聆听球与居中录停按钮
         Box(
             modifier = Modifier
                 .size(138.dp)
@@ -589,7 +592,7 @@ private fun LiquidVoiceOrb(
                 active = isListening
             )
 
-            // Tactile cel-shaded center badge (Sakura stop square when listening, Indigo mic when idle)
+            // 居中状态徽章：聆听时显示樱粉停止方块，空闲时显示靛蓝麦克风图标
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -619,7 +622,7 @@ private fun LiquidVoiceOrb(
 }
 
 /**
- * 16-bar symmetric Liquid Glass acoustic spectrum strip reacting smoothly to real microphone RMS.
+ * 响应实时麦克风归一化音量的对称声波频谱条。
  */
 @Composable
 private fun LiquidVoiceWaveformBars(

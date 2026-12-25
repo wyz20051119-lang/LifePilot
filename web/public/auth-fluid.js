@@ -1,6 +1,8 @@
-// Fluid Field adapted from ThreeUI (MIT, Meng To), revision 68802d5.
-// Upstream: src/shaders/neuform-isolated/sources/aura-ui-fluid.html
-// License: /third-party/threeui-LICENSE.txt
+/*
+ * 登录页流体背景渲染器，改编自 `ThreeUI`（`MIT` 协议，`Meng To`，版本 `68802d5`）。
+ * 上游来源：`src/shaders/neuform-isolated/sources/aura-ui-fluid.html`，许可证见 `/third-party/threeui-LICENSE.txt`。
+ * 优先使用 `WebGL` 片元着色器绘制赛璐璐色带与网点背景；上下文不可用或丢失时切回 `Canvas 2D` 绘制波纹。
+ */
 const fragment = `
   precision highp float;
   uniform vec2 resolution;
@@ -66,12 +68,14 @@ const fragment = `
   }
 `;
 
+// 画布显隐、动效暂停与帧时间状态；指针目标坐标采用左下角为原点的归一化纹理坐标
 let canvas = document.querySelector('.auth-fluid');
 let visible = false, paused = false, frame = 0, elapsed = 0, previous = 0;
 let renderer;
 const target = [0.32, 0.53];
 const pointer = [...target];
 
+// 使用单个大三角形覆盖全屏裁剪空间，省去四边形拼接缝与额外顶点开销
 function createWebGLRenderer() {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' });
   if (!gl) return null;
@@ -106,6 +110,7 @@ function createWebGLRenderer() {
   };
 }
 
+// `WebGL` 不可用时的 `Canvas 2D` 备选绘制器，用径向渐变与正弦色带模拟背景流动
 function create2DRenderer() {
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) return null;
@@ -139,6 +144,7 @@ function create2DRenderer() {
   };
 }
 
+// 克隆节点替换原画布，释放已绑定或已失效的 `WebGL` 上下文后再获取 `2d` 上下文
 function use2D() {
   canvas.replaceWith(canvas.cloneNode(false));
   canvas = document.querySelector('.auth-fluid');
@@ -157,6 +163,7 @@ function draw(now) {
     } else use2D();
   }
   if (!renderer) return;
+  // 单帧时间步长上限限制为 `50ms`，避免切回后台标签页后时间跳变导致波纹突跳；指针按指数衰减平滑跟随
   const moving = !paused;
   if (moving && previous) {
     const dt = Math.min((now - previous) / 1000, .05);
@@ -165,6 +172,7 @@ function draw(now) {
     pointer[0] += (target[0] - pointer[0]) * follow;
     pointer[1] += (target[1] - pointer[1]) * follow;
   }
+  // 设备像素比上限限制为 `2`，兼顾高分屏清晰度与核显填充率开销
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const width = Math.max(1, Math.round(innerWidth * dpr));
   const height = Math.max(1, Math.round(innerHeight * dpr));
@@ -190,6 +198,7 @@ export function showAuthFluid(nextVisible, nextPaused) {
   refresh();
 }
 
+// 触屏滑动不更新指针流体偏移；窗口垂直方向屏幕坐标翻转为 `WebGL` 左下原点纹理坐标
 window.addEventListener('pointermove', event => {
   if (!visible || paused || event.pointerType === 'touch') return;
   target[0] = event.clientX / innerWidth;

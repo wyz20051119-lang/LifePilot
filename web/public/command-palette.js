@@ -1,6 +1,6 @@
 /*
- * LifePilot Global Command Palette (Ctrl+K / ⌘K) + Next-Action Advisor
- * Clean hairline SVG icons, clickable exit button, and concise copy.
+ * 全局快捷指令面板（`Ctrl+K` / `⌘K`）与下一步行动推荐浮层。
+ * 聚合页面跳转、工具直达、待办模糊检索与自然语言快捷动作，支持全键盘上下选择与回车执行。
  */
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,9 +32,10 @@ function cmdIcon(name, size = 16) {
 }
 
 export function createCommandPalette({
-  api, state, show, openTask, openQuick, copilot, assistant, mapPlanner,
+  api, state, show, openTask, openQuick, copilot, assistant, mapPlanner, rhythmGuardrails,
   toggleTheme, timezone, load, setNotice, render
 }) {
+  // 面板核心状态：`activeIndex` 跟踪键盘与点击高亮项，`nextAction` 缓存空输入时的下一步推荐结果
   let open = false;
   let query = '';
   let activeIndex = 0;
@@ -100,6 +101,16 @@ export function createCommandPalette({
         run: () => copilot?.openModal('disruption')
       },
       {
+        id: 'tool-rhythm-review', group: '常用工具', icon: 'chart', tone: 'mint', title: '生活节奏回顾',
+        sub: '查看近 7 天负荷、拖延与睡眠边界诊断', keywords: '节奏 回顾 复盘 睡眠 拖延 过满 rhythm review',
+        run: () => rhythmGuardrails?.openModal('review')
+      },
+      {
+        id: 'tool-ai-guardrails', group: '常用工具', icon: 'ai', tone: 'sky', title: '隐私与 AI 介入边界',
+        sub: '可选择、可暂停、纯本地隐私与免打扰设置', keywords: '隐私 边界 暂停 免打扰 本地 授权 privacy guardrails',
+        run: () => rhythmGuardrails?.openModal('guardrails')
+      },
+      {
         id: 'nav-today', group: '页面', icon: 'home', tone: 'yellow', title: '今日总览',
         sub: '今日日程与待办', keywords: '今日 总览 首页 today home',
         run: () => show('today')
@@ -132,6 +143,7 @@ export function createCommandPalette({
     ];
   }
 
+  // 按“自然语言动作 -> 匹配指令 -> 未完成待办”顺序组装结果列表；搜索态最多展示 8 条待办，默认展示 5 条
   function buildItems() {
     const q = query.trim().toLowerCase();
     const items = [];
@@ -234,6 +246,7 @@ export function createCommandPalette({
       </div>`;
     }).join('') : '<div class="cmdk-empty">无匹配项，回车交给小序处理</div>';
 
+    // 重绘整个面板 `HTML` 前记录输入框光标偏移量，避免每次按键后光标跳到句尾
     const prevFocus = document.activeElement?.classList?.contains('cmdk-input');
     const selStart = prevFocus ? document.activeElement.selectionStart : null;
 
@@ -257,6 +270,7 @@ export function createCommandPalette({
     if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
   }
 
+  // 打开面板时异步拉取结合当前空档与截止时间的下一步行动建议，失败时静默隐藏建议卡
   async function refreshNextAction() {
     nextActionLoading = true;
     renderPalette();
@@ -344,6 +358,7 @@ export function createCommandPalette({
     renderPalette();
   });
 
+  // 全局监听 `Ctrl+K` / `⌘K` 切换面板开关，面板打开时接管 `Escape`、方向键循环移动与回车触发
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       if (!state.connected) return;

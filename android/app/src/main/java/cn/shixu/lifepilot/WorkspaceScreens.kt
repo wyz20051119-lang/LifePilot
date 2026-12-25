@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 工作台核心页面与快捷编辑弹窗集。
+ * 包含今日总览页（含内嵌小序 `AI` 领航卡、时间线与优先待办塔）、周日历页、快速新增任务弹窗、固定日程编辑弹窗与单日快选弹窗。
+ */
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -148,7 +153,7 @@ fun TodayScreen(vm: PilotViewModel) {
                         contentDescription = "刷新数据",
                         enabled = !vm.busy
                     )
-                    // #1-248 Liquid Create Menu: morphing capsule expanding into 5 colorful quick actions
+                    // `#1-248` 悬浮变形速创菜单：展开 5 项常用创建与重排入口
                     SakugaLiquidCreateMenu(
                         enabled = !vm.busy,
                         items = listOf(
@@ -247,7 +252,7 @@ fun TodayScreen(vm: PilotViewModel) {
                 )
             }
 
-            // #1-270 Storm Progress Bar tracking today's completion momentum!
+            // `#1-270` 今日完成进度风暴条
             val totalForProgress = pendingTasks.size + completedOnDayCount
             val todayProgress = if (totalForProgress == 0) 0f else completedOnDayCount.toFloat() / totalForProgress.toFloat()
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -380,7 +385,7 @@ fun TodayScreen(vm: PilotViewModel) {
                                     color = glass.mutedInk
                                 )
                             }
-                            // #1-269 Slash Checkbox directly on scheduled timeline tasks; hollow ink dot for fixed events
+                            // `#1-269` 已排任务行直接展示斩击复选框；固定日程展示空心圆点
                             if (entry.kind == "task") {
                                 val matchingTask = vm.tasks.find { it.getString("id") == entry.id }
                                 SakugaSlashCheckbox(
@@ -473,7 +478,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     }
                 }
             } else {
-                // #1-239 Stacked To-Do Tower: candy-colored cel-shaded bricks with slash VFX & gravity drop!
+                // `#1-239` 优先待办堆叠塔：勾选时触发斩击特效、砖块右滑与上方卡片重力回弹
                 SakugaTodoTower(
                     tasks = topPriorityTasks,
                     zone = zone,
@@ -648,8 +653,9 @@ fun TodayScreen(vm: PilotViewModel) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { todayAiPilotCard() }
+            item { TodayRhythmGuardrailsCard(vm) }
             if (isWide) {
-                // Serene 2-column Tablet layout: Left (Overview + Timeline) / Right (Balanced Priority Card)
+                // 平板宽屏双栏布局：左侧展示概览指标与当日时间线，右侧展示等高优先任务卡
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -682,6 +688,181 @@ fun TodayScreen(vm: PilotViewModel) {
             onDismiss = { showDayPicker = false },
             onSelectDay = { vm.selectTodayDay(it) }
         )
+    }
+}
+
+// 今日总览内嵌状态节奏、顺路集中提醒与 `AI` 隐私介入边界卡（支持可选择、可暂停、可展开查看判断依据）
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TodayRhythmGuardrailsCard(vm: PilotViewModel) {
+    val pulse = vm.rhythmPulse ?: return
+    val glass = LocalGlassPalette.current
+    val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
+    val guardrails = pulse.optJSONObject("guardrails")
+    val prefs = guardrails?.optJSONObject("preferences")
+    val isPaused = guardrails?.optBoolean("is_paused", false) == true
+    val pausedRem = guardrails?.optInt("paused_remaining_minutes", 0) ?: 0
+    val localOnly = prefs?.optBoolean("local_only_privacy", false) == true
+    val activeMood = pulse.optString("active_mood", "auto")
+    val advice = pulse.optJSONObject("rhythm_advice")
+    val opp = pulse.optJSONObject("opportunistic_reminder")
+    var showExplain by rememberSaveable { mutableStateOf(false) }
+
+    val moods = listOf(
+        "auto" to "自动",
+        "energetic" to "充沛",
+        "sleep_deprived" to "缺觉",
+        "overwhelmed" to "过满",
+        "procrastinating" to "拖延"
+    )
+
+    GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isPaused) "主动建议已暂停（剩 ${pausedRem}m）" else "日常节奏与顺路辅助",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = glass.carbonInk
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { vm.toggleLocalOnlyPrivacy() }, enabled = !vm.busy) {
+                        Text(
+                            text = if (localOnly) "纯本地隐私:开" else "纯本地隐私:关",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.fogBlue
+                        )
+                    }
+                    TextButton(
+                        onClick = { vm.pauseOrResumeAi(minutes = 120, resume = isPaused) },
+                        enabled = !vm.busy
+                    ) {
+                        Text(
+                            text = if (isPaused) "恢复建议" else "暂停 2h",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.carbonInk
+                        )
+                    }
+                }
+            }
+
+            if (!isPaused) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    moods.forEach { (key, label) ->
+                        val selected = activeMood == key
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) SakugaColors.Primary else Color.Transparent)
+                                .border(1.4.dp, inkColor, RoundedCornerShape(999.dp))
+                                .clickable(enabled = !vm.busy) { vm.updateRhythmMood(key) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else glass.carbonInk
+                            )
+                        }
+                    }
+                }
+
+                if (advice != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (glass.isDark) Color(0xFF1A1740) else Color(0xFFF3FBF7))
+                            .border(1.5.dp, inkColor, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${advice.optString("state_tag")} · ${advice.optString("headline")}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = glass.carbonInk
+                        )
+                        Text(
+                            text = advice.optString("suggestion"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.mutedInk
+                        )
+                        val explain = advice.optJSONObject("explain")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val actType = advice.optString("action_type")
+                            GlassSecondaryButton(
+                                onClick = {
+                                    when (actType) {
+                                        "micro_start" -> vm.startFocus(
+                                            advice.optString("target_task_id").ifBlank { null },
+                                            advice.optString("target_task_title", "10 分钟微启动"),
+                                            10
+                                        )
+                                        "open_disruption_lighten" -> vm.openDisruptionDialog()
+                                        "pause_2h", "pause_until_morning" -> vm.pauseOrResumeAi(minutes = 120, resume = false)
+                                        else -> vm.requestNavigate("tasks", filterOverride = "pending")
+                                    }
+                                },
+                                enabled = !vm.busy
+                            ) {
+                                Text(advice.optString("action_label", "查看建议"))
+                            }
+                            if (explain != null) {
+                                TextButton(onClick = { showExplain = !showExplain }) {
+                                    Text(if (showExplain) "收起依据" else "为什么这样建议？", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        if (showExplain && explain != null) {
+                            Text(
+                                text = "依据：${explain.optString("why")} ${explain.optString("control_hint")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glass.mutedInk
+                            )
+                        }
+                    }
+                }
+
+                if (opp != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (glass.isDark) Color(0xFF1F1B3D) else Color(0xFFFFFBEB))
+                            .border(1.5.dp, inkColor, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = opp.optString("headline"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = glass.carbonInk
+                        )
+                        Text(
+                            text = opp.optString("summary"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.mutedInk
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "已按你的意愿暂停主动提醒与状态介入，保留全部知情权与手动操作。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.mutedInk
+                )
+            }
+        }
     }
 }
 
@@ -895,7 +1076,7 @@ fun WeekCalendarScreen(
                         Text("● 固定日程", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
                         Text("● 已排任务", style = MaterialTheme.typography.labelSmall, color = glass.fogBlue)
                         Text("● 截止事项（非已排时段）", style = MaterialTheme.typography.labelSmall, color = glass.warningText)
-                        // #1-267 Smear Toggles right inside the Week Calendar header
+                        // `#1-267` 周日历顶栏显示过滤涂抹开关
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1062,7 +1243,7 @@ fun QuickAddDialog(vm: PilotViewModel) {
                         }
                     }
 
-                    // One-click scenario templates strip
+                    // 一键填入高频校园与生活场景模板
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             templates.forEach { tpl ->
@@ -1091,7 +1272,7 @@ fun QuickAddDialog(vm: PilotViewModel) {
                         }
                     }
 
-                    // Quick deadline presets + #1-267 Smear Toggle for urgent priority
+                    // 快捷截止时间预设胶囊
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("快捷截止时间", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = glass.carbonInk)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1115,7 +1296,7 @@ fun QuickAddDialog(vm: PilotViewModel) {
                         }
                     }
 
-                    // #1-267 Smear Toggle & #1-268 Drag-Trail Slider + duration quick pills
+                    // `#1-267` 高优加急涂抹开关与 `#1-268` 预计耗时拖影滑块
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1156,7 +1337,7 @@ fun QuickAddDialog(vm: PilotViewModel) {
                         )
                     }
 
-                    // Quick tag toggle chips
+                    // 常用标签多选胶囊（上限 5 个）
                     val currentTags = draft.tagsText.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("学习", "生活", "跑腿", "项目", "健康", "整理").forEach { tag ->

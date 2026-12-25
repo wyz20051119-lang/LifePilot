@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端日期与时间选择组件。
+ * 组合 `Material 3` 原生日期时间弹窗、`#1-241` 惯性刻度时间尺、一键预设标签及可选的 `ISO-8601` 手动输入框。
+ */
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,10 +24,8 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
 /**
- * Native Material 3 Date & Time Picker component built on official AndroidX Material 3
- * `DatePickerDialog`, `DatePicker`, `TimePicker`, and `TimeInput` APIs.
- * Eliminates raw ISO-8601 typing for mobile users while providing 1-tap quick presets
- * and optional manual ISO editing for automated tests or custom timezone offsets.
+ * 封装 `DatePickerDialog` 与 `TimePicker` 的表单时间字段组件：
+ * 免去手机端手输 `ISO-8601` 字符串，同时保留手动输入入口供自动化测试或跨时区偏移录入使用。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -103,7 +106,7 @@ fun DateTimePickerField(
                 val baseDate = parsedZdt?.toLocalDate() ?: LocalDate.now(zone)
                 val baseHour = parsedZdt?.hour ?: 17
                 val baseMin = parsedZdt?.minute ?: 0
-                // #1-241 Time Ruler Picker: inertial horizontal 15-min dial
+                // `#1-241` 惯性刻度时间尺：支持水平滑动按 15 分钟步进快选时刻
                 SakugaTimeRulerPicker(
                     hour = baseHour,
                     minute = baseMin,

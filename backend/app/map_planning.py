@@ -1,4 +1,4 @@
-"""AMap planning config, daily ordered stops aggregation, geocode caching, and multi-task route optimizer."""
+"""高德地图配置下发、每日待办途经点聚合、地理编码缓存与多任务顺路路线优化接口。"""
 from __future__ import annotations
 
 import itertools
@@ -37,6 +37,7 @@ ROAD_DETOUR_FACTOR = 1.25
 
 
 def init_map_tables(conn) -> None:
+    """初始化地点查询词到经纬度坐标的持久化缓存表。"""
     conn.execute('''CREATE TABLE IF NOT EXISTS location_cache (
         query TEXT PRIMARY KEY,
         lng DOUBLE PRECISION NOT NULL,
@@ -104,6 +105,7 @@ def map_day_stops(
     tz: str = Query(default='Asia/Shanghai'),
     city_prefix: str = Query(default=''),
 ):
+    """聚合指定日期已排入计划的站点、当日截止未排事项及其他带地点待办，并关联已缓存的经纬度。"""
     local_tz = _parse_tz(tz)
     target_day = _parse_day(day, local_tz)
     day_start = datetime(target_day.year, target_day.month, target_day.day, 0, 0, tzinfo=local_tz).astimezone(timezone.utc)
@@ -219,6 +221,7 @@ def map_day_stops(
 
 @router.put('/geocode-cache')
 def save_geocode_cache(body: GeocodeCacheInput):
+    """写入或更新地点名称对应的经纬度与标准地址缓存，减少前端重复发起地理编码请求。"""
     with connect() as conn:
         init_map_tables(conn)
         conn.execute(
@@ -279,6 +282,7 @@ class ApplyRoutePlanRequest(BaseModel):
 
 
 def _haversine_m(lng1: float, lat1: float, lng2: float, lat2: float) -> float:
+    """使用 `Haversine` 公式计算两组经纬度之间的球面直线距离（米）。"""
     r = 6371000.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)
@@ -288,6 +292,7 @@ def _haversine_m(lng1: float, lat1: float, lng2: float, lat2: float) -> float:
 
 
 def _leg_metrics(p1: tuple[float, float], p2: tuple[float, float], speed_mps: float) -> tuple[float, int]:
+    """按直线距离乘绕行系数估算实际路程与通行秒数；直线距离小于 30 米时视为同处连办，耗时记为 0。"""
     straight = _haversine_m(p1[0], p1[1], p2[0], p2[1])
     if straight < 30.0:
         return 0.0, 0
@@ -322,6 +327,7 @@ def _evaluate_sequence(
     venue_windows: list[tuple[datetime | None, datetime | None]],
     start_dt: datetime,
 ) -> tuple[float, float, int, list[dict]]:
+    """计算候选访问序列的综合代价分值：累加通行耗时，并对早于开门等待、超出截止时间、晚于闭馆及高优靠后施加惩罚。"""
     cursor = start_dt
     total_dist = 0.0
     total_travel_s = 0
@@ -384,6 +390,7 @@ def _evaluate_sequence(
 
 @router.post('/optimize-route')
 def optimize_route(body: OptimizeRouteRequest):
+    """计算多任务最优顺路顺序：7 站以内穷举全排列求精确最优解，超过 7 站结合贪心初解与局部邻域搜索求解。"""
     local_tz = _parse_tz(body.timezone)
     if body.start_time:
         try:
@@ -451,7 +458,7 @@ def optimize_route(body: OptimizeRouteRequest):
                 best_seq = cand
                 best_res = res
     else:
-        # Multi-start greedy (nearest neighbor + deadline urgency) followed by 2-opt & relocation
+        # 多起点贪心构造初解（兼顾最近通行耗时、高优先级与截止紧迫度），再交替执行局部邻域优化
         seeds = [orig_seq]
         remaining = set(range(n))
         greedy: list[int] = []
@@ -475,7 +482,7 @@ def optimize_route(body: OptimizeRouteRequest):
             improved = True
             while improved:
                 improved = False
-                # 2-opt swaps
+                # `2-opt` 子路径反转，消除路线交叉绕行
                 for i in range(n - 1):
                     for j in range(i + 1, n):
                         cand = cur[:i] + cur[i:j + 1][::-1] + cur[j + 1:]
@@ -483,7 +490,7 @@ def optimize_route(body: OptimizeRouteRequest):
                         if res[0] < cur_res[0] - 1e-6:
                             cur, cur_res = cand, res
                             improved = True
-                # Or-opt single relocation
+                # `Or-opt` 单站点抽离重插，微调受截止时间或场馆时段限制的站点次序
                 for i in range(n):
                     node = cur[i]
                     without = cur[:i] + cur[i + 1:]
@@ -533,6 +540,7 @@ def optimize_route(body: OptimizeRouteRequest):
 
 @router.post('/apply-route-plan')
 def apply_route_plan(body: ApplyRoutePlanRequest):
+    """将顺路路线优化后的各站起止时间同步写入当日已确认排程方案，并记录路线同步变更明细。"""
     local_tz = _parse_tz(body.timezone)
     target_day = _parse_day(body.day, local_tz)
     day_start = datetime(target_day.year, target_day.month, target_day.day, 0, 0, tzinfo=local_tz).astimezone(timezone.utc)

@@ -1,5 +1,11 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端主入口 `MainActivity` 与核心收集/任务流页面。
+ * 接收系统跨应用文本划词（`ACTION_PROCESS_TEXT`）、图文分享（`ACTION_SEND`）与桌面小组件跳转，
+ * 装配响应式工作台外壳，并承载信息收集箱、候选任务确认页、任务清单/看板页与任务详情页。
+ */
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -61,6 +67,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.max
 
+// 读取相册或系统分享的图片 `Uri`，长边超过 `1600px` 时等比缩小并以 `85%` 质量压缩为 `JPEG`（限制在 `4.8MB` 以内）
 internal fun encodeImageUriToBase64(context: Context, uri: Uri): Triple<String, String, String>? {
     return runCatching {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
@@ -238,7 +245,7 @@ fun PilotApp(
             GlassCard(strong = true, cornerRadius = 24.dp, contentPadding = PaddingValues(28.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     BrandWordmark()
-                    // #1-171 Thinking Orb: Working
+                    // `#1-171` 运转态三维点阵思考球
                     SakugaThinkingOrb(mode = SakugaOrbMode.WORKING, size = 86.dp)
                     Text("正在唤醒拾序 AI 工作空间…", style = MaterialTheme.typography.bodyMedium, color = glass.mutedInk)
                 }
@@ -313,7 +320,7 @@ fun PilotApp(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 720.dp
 
-        // Full-screen animated ambient Fog-Blue Mesh Gradient canvas
+        // 全屏自适应动态背景画布
         WorkspaceMeshBackground(activeSection = activeTab)
 
         val mainContent: @Composable (Modifier) -> Unit = { contentMod ->
@@ -363,9 +370,9 @@ fun PilotApp(
                     }
                 }
 
-                // Notice is now rendered as #1-271 SakugaDashToast floating at top-center!
+                // 操作提示统一由顶部悬浮 `#1-271` `SakugaDashToast` 渲染，避免挤占主内容纵向空间
 
-                // iOS 26 fluid lens emergence transition between workspace sections
+                // 工作台各页面切换时的缩放与上浮过渡动画
                 AnimatedContent(
                     targetState = vm.page,
                     transitionSpec = {
@@ -409,7 +416,7 @@ fun PilotApp(
         }
 
         if (isWide) {
-            // Tablet / Desktop layout: Dual floating Liquid Glass Sidebar (Core Views + AI Copilot Tools)
+            // 平板与桌面宽屏布局：左侧纵向一体化胶囊侧边栏 + 右侧主工作区
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -434,7 +441,7 @@ fun PilotApp(
                 mainContent(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
-            // Phone layout: Workspace + floating bottom Liquid Glass 5-tab pill dock
+            // 手机竖屏布局：上方主工作区 + 底部 5 标签悬浮胶囊导航栏
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 mainContent(Modifier.weight(1f).fillMaxWidth())
                 GlassFloatingDock(
@@ -447,7 +454,7 @@ fun PilotApp(
             }
         }
 
-        // Dynamic Island floating live focus capsule when minimized
+        // 专注弹窗收起时在屏幕顶部居中的灵动岛实时倒计时胶囊
         FocusDynamicIslandPill(
             vm = vm,
             modifier = Modifier
@@ -456,7 +463,7 @@ fun PilotApp(
                 .padding(top = 12.dp)
         )
 
-        // #1-271 Sakuga Dash Toast floating notification (covers both notices & errors)
+        // `#1-271` 顶部居中疾冲提示浮层（统一展示成功提示与错误告警）
         SakugaDashToast(
             message = vm.notice ?: vm.error,
             isError = vm.notice == null && vm.error != null,
@@ -513,7 +520,7 @@ private fun WorkspaceTopBar(
     val initial = vm.profile?.optString("display_name")?.firstOrNull()?.uppercase() ?: "拾"
 
     if (isWide) {
-        // Exact Web workspace-today-glass-1440.png: open airy canvas with floating top-right Brand + Avatar pill!
+        // 宽屏顶栏仅在右上角悬浮展示状态与头像品牌胶囊，保持主画布通透
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -533,7 +540,7 @@ private fun WorkspaceTopBar(
             )
         }
     } else {
-        // Compact mobile floating crystal capsule strip with AI Tools quick menu
+        // 手机端紧凑悬浮胶囊顶栏，整合智能协作工具快捷弹出菜单
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -732,7 +739,7 @@ fun Inbox(vm: PilotViewModel) {
                 }
                 SakugaThinkingOrb(mode = SakugaOrbMode.SEARCHING, size = 44.dp)
             }
-            // #1-239 Tilted Candy Brick Stack + #1-249 Action Node Cards with fanned-out colorful circular buttons!
+            // `#1-239` 微倾糖果色卡片堆叠 + `#1-249` 可点击展开快捷动作的四步引导卡
             val guideBricks = if (glass.isDark) SakugaCandyBricksDark else SakugaCandyBricksLight
             SakugaActionNodeCard(
                 nodeIndex = "01",
@@ -834,7 +841,7 @@ fun Inbox(vm: PilotViewModel) {
         ) {
             item { headerCard() }
             item {
-                // #1-088 Seamless Youth Marquee
+                // `#1-088` 收集箱顶部无缝循环跑马灯
                 SakugaYouthMarquee(
                     items = listOf(
                         "脑子说记住了，其实是骗你的",
@@ -1274,7 +1281,7 @@ fun TaskDraftFieldsEditor(
             showQuickPresets = true
         )
 
-        // #1-225 Scrub Number Field with rubber-band bounce for fast duration dialing
+        // `#1-225` 带越界橡皮筋回弹的拖拽快调耗时输入框
         val parsedDur = draft.durationMinutes.toIntOrNull()?.coerceIn(5, 240) ?: 30
         SakugaScrubNumberField(
             label = "拖拽快调耗时",
@@ -1392,7 +1399,7 @@ fun TaskList(vm: PilotViewModel) {
                         }
                     }
 
-                    // #1-270 Storm Progress Bar tracking total completion across all tasks
+                    // `#1-270` 统计全部任务完成占比的风暴进度条
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1450,7 +1457,7 @@ fun TaskList(vm: PilotViewModel) {
                             }
                         }
                         Spacer(Modifier.width(10.dp))
-                        // #1-267 Smear Toggle for instant High-Priority slice
+                        // `#1-267` 一键筛选高优先级任务的涂抹开关
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1701,7 +1708,7 @@ fun TaskDetail(vm: PilotViewModel) {
             }
         }
 
-        // Innovation 2: AI Subtasks Micro-step Breakdown Card
+        // 任务详情页微步骤智能拆解与勾选卡片
         item {
             val subtasks = task.optJSONArray("subtasks")?.objects().orEmpty()
             val doneCount = subtasks.count { it.optBoolean("done", false) }

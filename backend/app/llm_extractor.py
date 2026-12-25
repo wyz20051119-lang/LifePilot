@@ -1,4 +1,4 @@
-"""Pluggable OpenAI-compatible multimodal LLM extractor with anti-hallucination evidence grounding."""
+"""兼容 `OpenAI` 接口规范的多模态大模型抽取器，包含原文证据锚点核验与多级回退流程。"""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import ocr, parser
+from .rhythm import is_local_only_privacy_enabled
 
 WEEKDAY_NAMES = ('星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日')
 VAGUE_TIME_MARKERS = ('前后', '左右', '大概', '有空', '改天', '随时', '抽空')
@@ -22,6 +23,8 @@ def _env(name: str) -> str:
 
 
 def is_llm_configured() -> bool:
+    if is_local_only_privacy_enabled():
+        return False
     return bool(_env('LLM_API_KEY') and _env('LLM_BASE_URL') and _env('LLM_MODEL'))
 
 
@@ -34,12 +37,13 @@ def current_vision_model() -> str | None:
 
 
 def is_vision_configured() -> bool:
+    """判断当前环境变量是否已配置支持图像输入的视觉大模型。"""
     if _env('LLM_VISION_MODEL'):
         return bool((_env('LLM_VISION_API_KEY') or _env('LLM_API_KEY')) and (_env('LLM_VISION_BASE_URL') or _env('LLM_BASE_URL')))
     model = (_env('LLM_MODEL') or '').lower()
     if not is_llm_configured():
         return False
-    # DeepSeek official chat/reasoner endpoints are text-only unless a dedicated vision model is configured
+    # `DeepSeek` 官方 `deepseek-chat` 与 `deepseek-reasoner` 仅支持纯文本，未单独配置 `LLM_VISION_MODEL` 时返回 `False`
     if model in ('deepseek-chat', 'deepseek-reasoner'):
         return False
     return True
@@ -54,6 +58,7 @@ def _normalize_match(value: str) -> str:
 
 
 def _parse_json_payload(raw: str) -> Any:
+    """剥离大模型可能输出的 `Markdown` 代码块围栏，截取最外层 `JSON` 对象或数组并解析。"""
     cleaned = raw.strip()
     fence = re.search(r'```(?:json)?\s*([\s\S]*?)```', cleaned, re.IGNORECASE)
     if fence:
@@ -107,7 +112,7 @@ def ground_and_validate_candidates(
     *,
     has_image: bool = False,
 ) -> list[dict[str, Any]]:
-    """Verify LLM candidates against source evidence and schema bounds to curb hallucinations."""
+    """校验大模型输出字段取值范围并比对原文证据片段，抑制虚构事项与模糊截止时间误判。"""
     normalized_source = _normalize_match(source_text)
     fragments = [part.strip() for part in re.split(r'[。；;\n]+', source_text) if part.strip()]
     grounded: list[dict[str, Any]] = []
@@ -169,12 +174,12 @@ def ground_and_validate_candidates(
         if deadline_warning and deadline_warning not in uncertainties:
             uncertainties.append(deadline_warning)
 
-        # Evidence-Span grounding verification for text sources
+        # 纯文本来源下核对证据片段是否真实存在于原文中
         evidence_grounded = True
         if not has_image and normalized_source:
             norm_ev = _normalize_match(evidence)
             if not norm_ev or norm_ev not in normalized_source:
-                # Try matching a fragment before flagging
+                # 证据未直接命中时先尝试匹配包含候选标题的原句，仍未命中再降级置信度并提示人工核对
                 matched_frag = next(
                     (frag for frag in fragments if _normalize_match(title) and _normalize_match(title) in _normalize_match(frag)),
                     None,
@@ -189,7 +194,7 @@ def ground_and_validate_candidates(
                     if confidence is not None:
                         confidence = min(confidence, 0.5)
 
-        # Vague-time honesty guard
+        # 原文含有“左右/大概/有空”等模糊时间词且无明确截止词时，限制置信度并标记待确认
         time_scope = f'{original_time_expression} {evidence}'
         if deadline and any(marker in time_scope for marker in VAGUE_TIME_MARKERS) and not any(
             strict in time_scope for strict in STRICT_DEADLINE_MARKERS
@@ -228,6 +233,7 @@ def ground_and_validate_candidates(
 
 
 def _build_prompts(text: str, anchor: datetime, timezone: str, has_image: bool) -> tuple[str, str]:
+    """根据基准时间与是否含截图构造反虚构系统提示词与用户输入正文。"""
     local_anchor = anchor.astimezone(ZoneInfo(timezone))
     weekday = WEEKDAY_NAMES[local_anchor.weekday()]
     system_prompt = (
@@ -278,6 +284,7 @@ def call_openai_compatible_chat(
     image_mime: str | None = None,
     timeout: float = 25.0,
 ) -> str:
+    """调用兼容 `OpenAI` 协议的 `/chat/completions` 接口，支持纯文本或附带 `Base64` 图像的多模态消息。"""
     clean_base = base_url.rstrip('/')
     endpoint = clean_base if clean_base.endswith('/chat/completions') else f'{clean_base}/chat/completions'
     if image_data and image_mime:
@@ -321,6 +328,7 @@ def extract_with_llm(
     image_data: str | None = None,
     image_mime: str | None = None,
 ) -> list[dict[str, Any]]:
+    """按图像与视觉模型配置调用对应大模型接口抽取候选任务，并执行证据锚点校验。"""
     use_vision = bool(image_data and image_mime and is_vision_configured())
     model = current_vision_model() if use_vision else current_llm_model()
     assert model is not None
@@ -349,6 +357,7 @@ def extract_with_llm(
 
 
 def _image_fallback_candidate(text: str, reason: str) -> list[dict[str, Any]]:
+    """截图未能提取出有效文字时生成待核对占位候选，避免用户上传的截图无响应丢失。"""
     caption = '' if text.strip() in ('', '[截图待识别]') else text.strip()
     title = caption[:200] if caption else '截图待核对事项'
     return [
@@ -376,7 +385,7 @@ def extract_source_with_ocr(
     image_data: str | None = None,
     image_mime: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, str | None, str | None]:
-    """Hybrid extraction: Vision LLM or Local OCR -> Text LLM (e.g. DeepSeek) -> Offline Rules fallback."""
+    """多级联合抽取：优先走视觉大模型，其次走 `OCR` 识别后交文本大模型，异常或未配置时回退离线规则。"""
     has_image = bool(image_data and image_mime)
     caption = '' if text.strip() in ('', '[截图待识别]') else text.strip()
     ocr_text: str | None = None
@@ -388,7 +397,7 @@ def extract_source_with_ocr(
             if candidates or not caption:
                 return candidates, 'llm-multimodal-v1', None, None
         except Exception:
-            pass  # Fall through to local OCR / rules fallback
+            pass  # 视觉模型调用失败时继续走 `OCR` 与离线规则回退通道
 
     if has_image:
         ocr_text, ocr_engine = ocr.extract_text_from_image(image_data or '', image_mime or 'image/png')
@@ -417,7 +426,7 @@ def extract_source_with_ocr(
             if candidates:
                 return candidates, ('rules-ocr-v1' if ocr_text else 'rules-v1'), ocr_text, ocr_engine
 
-        # No readable text extracted from image or caption
+        # 截图与附带说明均未提取出可读文字时，返回带原因说明的占位候选项
         if is_llm_configured() and not is_vision_configured():
             reason = (
                 '截图未识别到清晰文字，且当前主模型仅支持文本；请对照截图手动补充，或在 .env 配置 LLM_VISION_MODEL'
@@ -432,7 +441,7 @@ def extract_source_with_ocr(
             )
         return _image_fallback_candidate(text, reason), 'rules-v1', ocr_text, ocr_engine
 
-    # Pure text source
+    # 纯文本来源优先调用文本大模型，失败时切换离线规则解析并写入不确定项说明
     if is_llm_configured():
         try:
             candidates = extract_with_llm(text, anchor, timezone)
@@ -455,7 +464,7 @@ def extract_source_candidates(
     image_data: str | None = None,
     image_mime: str | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Backward-compatible wrapper returning (candidates, extractor_name)."""
+    """兼容旧调用签名的封装函数，返回候选任务列表与实际使用的抽取器标识。"""
     candidates, extractor_used, _, _ = extract_source_with_ocr(
         text, anchor, timezone, image_data=image_data, image_mime=image_mime,
     )

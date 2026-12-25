@@ -1,3 +1,7 @@
+/*
+ * 工作台偏好存储与界面交互动效控制器。
+ * 负责登录进出场视图过渡、卡片鼠标聚光灯、侧栏导航胶囊弹性变形、主题圆形裁剪切换及优先任务拖拽/键盘重排。
+ */
 import { emitDockGooeyTrail } from './sakuga-motion.js';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const settingsKey = 'lifepilot.workspace-settings';
@@ -18,7 +22,7 @@ export function readWorkspaceSettings() {
 }
 
 export function saveWorkspaceSettings(settings) {
-  try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { /* Keep this session's settings. */ }
+  try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { /* 隐私模式存储受限时仅保留内存中的会话配置 */ }
 }
 
 export function playMotion(element, frames, options = {}) {
@@ -26,6 +30,7 @@ export function playMotion(element, frames, options = {}) {
   return element.animate(frames, { duration: 220, easing: 'cubic-bezier(.22, 1, .36, 1)', ...options });
 }
 
+// 登录或退出工作台时优先调用浏览器 `ViewTransition` 接口平滑切换；不支持时退回入场位移渐显动画
 export async function transitionAccess(entering, update) {
   if (reducedMotion.matches || document.hidden) { update(); return; }
   if (!entering || !document.startViewTransition) {
@@ -43,6 +48,7 @@ export async function transitionAccess(entering, update) {
   await transition.updateCallbackDone;
 }
 
+// 在仅限鼠标指针移动时按 `requestAnimationFrame` 节流更新卡片内聚光灯相对百分比坐标
 export function installCardSpotlight() {
   const surfaces = '.glass-shell :is(.sakuga-unified-sidebar, .panel, .topbar, .page-head, .calendar-scroll, .original-panel, .board-column, .board-task, .right-rail, .recent-source), .brand-signature, .access-shell .auth-panel, .editor-dialog[open]';
   let card, pointer, frame = 0;
@@ -121,7 +127,7 @@ export function updateDock(dock, page, busy, content) {
   const down = current > previous;
   const top = start.m42, bottom = top + start.m22 * height, endBottom = endTop + height;
   const blend = (from, to, fraction) => from + (to - from) * fraction;
-  // The edge traveling toward the target leads, while the other edge catches up.
+  // 朝目标方向移动的前沿先推进、后沿延迟追赶，形成导航胶囊拉伸回弹轨迹
   const frames = [[0, 0, 0, start.m11], [.24, .62, .22, .91], [.53, 1.025, .73, .90],
     [.74, 1.018, 1.035, 1.02], [.89, .994, .989, 1], [1, 1, 1, 1]]
     .map(([offset, front, back, width]) => {
@@ -130,7 +136,7 @@ export function updateDock(dock, page, busy, content) {
       return { offset, transform: pose(y, Math.max(height * .75, end - y), width) };
     });
   const timing = { duration: 400 };
-  // #1-147 Gooey Trail sakura droplet lagging behind the active dock capsule
+  // 在旧导航项与新导航项之间发射编号 `#1-147` 的樱色液态拖尾水滴
   emitDockGooeyTrail(items[previous]?.getBoundingClientRect(), item.getBoundingClientRect());
   playMotion(pill, frames, { ...timing, easing: 'linear' });
   playMotion(item.querySelector('.home-dock-glyph'), [
@@ -143,6 +149,7 @@ export function updateDock(dock, page, busy, content) {
   playMotion(content, { opacity: [.62, 1], transform: [`translateY(${down ? 12 : -12}px)`, 'none'] }, timing);
 }
 
+// 以主题按钮中心到视口最远角的欧氏距离为半径，在新视图伪元素上做圆形 `clip-path` 扩散揭示
 export function revealTheme(button, update) {
   if (reducedMotion.matches || !document.startViewTransition) { update(); return; }
   themeTransition?.skipTransition();
@@ -164,6 +171,7 @@ export function revealTheme(button, update) {
   }).catch(() => {});
 }
 
+// 支持指针拖拽与方向键调整优先任务顺序；拖拽位移超过 `6px` 才进入重排态，松手后屏蔽随后的合成点击事件
 export function installPrioritySorting(save) {
   let drag;
   let suppressDragClick = false;

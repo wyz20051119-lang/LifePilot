@@ -1,3 +1,4 @@
+"""`FastAPI` 应用主入口：数据库表与索引初始化、安全响应头中间件、信息来源抽取核对与任务管理接口。"""
 import base64
 import binascii
 import os
@@ -27,6 +28,7 @@ from .copilot import router as copilot_router
 from .map_planning import init_map_tables, router as map_router
 from .planning import init_plan_change_tables, router as planning_router
 from .review import review_candidate, revision
+from .rhythm import infer_service_action, init_rhythm_tables, is_local_only_privacy_enabled, router as rhythm_router
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 OptionalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=10000)]
@@ -37,11 +39,13 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(app):
+    """应用启动生命周期：校验 `API_TOKEN` 最小长度，初始化工作空间核心数据表、兼容扩展列与常用查询索引。"""
     if len(os.environ.get('API_TOKEN', '')) < 6:
         raise RuntimeError('Set API_TOKEN to a token of at least 6 characters')
     with connect() as conn:
         init_account_tables(conn)
         init_map_tables(conn)
+        init_rhythm_tables(conn)
         conn.execute('''CREATE TABLE IF NOT EXISTS sources (
             id UUID PRIMARY KEY, text TEXT NOT NULL, timezone TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), candidates JSONB,
@@ -74,7 +78,7 @@ async def lifespan(app):
             title TEXT NOT NULL, planned_minutes INTEGER NOT NULL, actual_minutes INTEGER NOT NULL,
             outcome TEXT NOT NULL, started_at TIMESTAMPTZ NOT NULL,
             ended_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
-        # Performance indexes for frequent workspace queries
+        # 为高频任务排序、固定日程区间重叠检测、方案状态检索与变更历史查询建立复合索引
         conn.execute('CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC, id)')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_fixed_events_range ON fixed_events(start_at, end_at)')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_plans_status_created ON plans(status, created_at DESC, id DESC)')
@@ -91,6 +95,7 @@ workspace_router = APIRouter(dependencies=[Depends(authorize)])
 
 @app.middleware('http')
 async def browser_security_headers(request, call_next):
+    """注入浏览器防嗅探头、放行高德地图域名的 `CSP` 策略以及静态与动态响应的缓存控制头。"""
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
@@ -124,6 +129,7 @@ async def input_error(request, exc):
 
 
 class SourceInput(BaseModel):
+    """信息收集箱提交请求体：校验时区名称、`Base64` 截图编码合法性及 5 兆字节体积上限。"""
     model_config = ConfigDict(extra='forbid')
     text: OptionalText = ''
     timezone: str = 'Asia/Shanghai'
@@ -219,10 +225,12 @@ def get_source(conn, source_id, lock=False):
 
 def task_result(row):
     return dict(id=row['id'], source_id=row['source_id'], created_at=row['created_at'], revision=revision(row['data']),
+                service_action=infer_service_action(row['data']),
                 **{'notes': '', 'tags': [], 'completed_at': None, 'subtasks': [], 'actual_minutes': None, **row['data']})
 
 
 def completion_changes(before, changes):
+    """任务切换为已完成时自动补齐完成时间戳，改回待办或延期时清空完成时间。"""
     if 'status' not in changes:
         return changes
     completed = before.get('completed_at') if before.get('status') == 'done' else datetime.now(timezone.utc).isoformat()
@@ -240,6 +248,7 @@ def source_result(row, include_image=True):
 
 @workspace_router.get('/health')
 def health():
+    """检查数据库连通性，并返回当前启用的抽取引擎、大模型、视觉识别与 `OCR` 可用状态。"""
     with connect() as conn:
         conn.execute('SELECT 1')
     ocr_engine = available_ocr_engine()
@@ -253,12 +262,14 @@ def health():
         'ocr_available': ocr_engine is not None,
         'ocr_engine': ocr_engine,
         'image_recognition_enabled': vision_ok or (ocr_engine is not None),
+        'local_only_privacy': is_local_only_privacy_enabled(),
         'database': 'postgresql',
     }
 
 
 @workspace_router.post('/sources', status_code=201)
 def create_source(body: SourceInput, idempotency_key: UUID | None = Header(default=None)):
+    """创建文本或截图信息来源，支持按 `Idempotency-Key` 幂等重放，并阻止同一幂等键绑定不同内容。"""
     with connect() as conn:
         source_id = idempotency_key or uuid4()
         row = conn.execute('''INSERT INTO sources(id,text,timezone,image_data,image_mime) VALUES(%s,%s,%s,%s,%s)
@@ -287,6 +298,7 @@ def list_sources():
 
 @workspace_router.post('/sources/{source_id}/extract')
 def extract_source(source_id: UUID):
+    """对信息来源加行锁后执行首次候选抽取；若部分候选已确认或已更新任务，则同步回最新字段并附上关联核对问题。"""
     with connect() as conn:
         source = get_source(conn, source_id, lock=True)
         if source['candidates'] is None:
@@ -314,6 +326,7 @@ def extract_source(source_id: UUID):
         others = [dict(id=str(row['id']), **row['data']) for row in conn.execute('SELECT id,data FROM tasks WHERE source_id!=%s ORDER BY id', (source_id,))]
         for candidate in source['candidates']:
             candidate['review'] = review_candidate(candidate, others)
+            candidate['service_action'] = infer_service_action(candidate)
         result_data = source_result(source, include_image=True)
         result_data['extractor'] = source.get('extractor') or 'rules-v1'
         result_data['confirmed_indices'] = confirmed
@@ -322,6 +335,7 @@ def extract_source(source_id: UUID):
 
 @workspace_router.post('/sources/{source_id}/candidates/{index}/confirm', status_code=201)
 def confirm(source_id: UUID, index: int, body: TaskFields):
+    """将指定索引的候选事项确认为正式任务，拒绝把已用于更新旧任务的候选项重复创建为新任务。"""
     with connect() as conn:
         source = get_source(conn, source_id, lock=True)
         if source['candidates'] is None:
@@ -342,6 +356,7 @@ def confirm(source_id: UUID, index: int, body: TaskFields):
 
 @workspace_router.post('/sources/{source_id}/candidates/{index}/update-task')
 def update_from_source(source_id: UUID, index: int, body: SourceTaskUpdate):
+    """以新来源候选项作为变更依据更新既有任务：校验 `SHA-256` 版本摘要防并发覆盖，并记录变更前后快照。"""
     with connect() as conn:
         source = get_source(conn, source_id, lock=True)
         if source['candidates'] is None:
@@ -392,6 +407,7 @@ def list_tasks():
 
 @workspace_router.post('/tasks', status_code=201)
 def create_manual_task(body: ManualTaskInput, idempotency_key: UUID | None = Header(default=None)):
+    """手动直接新增待办任务，同时自动写入一条单候选来源记录，保持全站任务溯源结构统一。"""
     fields = body.model_dump(mode='json', exclude={'timezone'})
     source_id = idempotency_key or uuid4()
     with connect() as conn:
@@ -443,11 +459,12 @@ def delete_source(source_id: UUID):
     return Response(status_code=204)
 
 
-# The public UI contains no credentials; API routes above retain their authentication.
+# 前端静态页面本身不含敏感凭据；上方注册的工作空间业务路由均通过 `authorize` 依赖执行鉴权
 app.include_router(account_router)
 app.include_router(workspace_router)
 app.include_router(planning_router, dependencies=[Depends(authorize)])
 app.include_router(copilot_router, dependencies=[Depends(authorize)])
+app.include_router(rhythm_router, dependencies=[Depends(authorize)])
 app.include_router(assistant_router, dependencies=[Depends(authorize)])
 app.include_router(map_router, dependencies=[Depends(authorize)])
 app.mount('/', StaticFiles(directory=Path(__file__).resolve().parents[2] / 'web' / 'public', html=True), name='web')

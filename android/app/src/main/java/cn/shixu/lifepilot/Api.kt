@@ -1,5 +1,11 @@
 package cn.shixu.lifepilot
 
+/*
+ * 移动端后端 `HTTP` 通信层。
+ * 统一附加会话 `Cookie` 或调试用 `X-API-Key`、请求幂等键与超时参数，解析 `Set-Cookie` 更新登录态，
+ * 并在业务接口返回 `401` 时清空本地会话并触发登录页回退回调。
+ */
+
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,6 +56,7 @@ object Api {
         JSONObject(raw)
     }
 
+    // 账号鉴权路径 `/account/*` 禁用调试密钥自动代填与全局 `401` 广播，交由登录/改密表单直接呈现服务端错误详情
     suspend fun request(
         path: String,
         method: String = "GET",
@@ -81,6 +88,7 @@ object Api {
         val cleanBase = baseUrl.trim().trimEnd('/')
         val connection = URL("$cleanBase$path").openConnection() as HttpURLConnection
         try {
+            // 关闭自动重定向，避免跨协议跳转时丢失会话头或泄漏鉴权凭据
             connection.instanceFollowRedirects = false
             connection.requestMethod = method
             connection.connectTimeout = 10000

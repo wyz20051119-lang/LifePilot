@@ -1,25 +1,23 @@
 package cn.shixu.lifepilot
 
 /*
- * Motion Prompt Interactive Component Suite · Sakuga Cel-Shaded Youthful Edition
- * Harmonized 100% with the #1 266–271 Sakuga Manga-Pop Palette
- * (#F7F6FC paper, #1D1A4A comic ink, #5A4FD8 violet, #B8B3FF cel-shade, #FF5FA8 sakura + candy pop accents)
+ * `Motion Prompt` 赛璐璐交互业务组件套件，配色与 `#1-266` 至 `#1-271` 漫画色板保持一致。
  *
- * Implemented Motion Prompts & Preserved MIT Copyright Notices:
- * - #1-238 Dynamic Island (灵动岛展开)          — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-239 Stacked To-Do Tower (堆叠待办清单)    — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-241 Time Ruler Picker (惯性刻度尺)        — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-248 Liquid Create Menu (悬浮变形新增菜单)  — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-249 Action Node Card (自动化步骤卡)       — MIT License (c) Lorenzo Cabra (uxmotion.js)
- * - #1-147 Gooey Trail (液态拖尾指示块)          — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-171 Thinking Orb: Working (思考球·运转)   — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-172 Thinking Orb: Searching (思考球·搜索) — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-173 Thinking Orb: Listening (思考球·聆听) — MIT License (c) Jakub Antalik (aiux.js)
- * - #1-225 Scrub Number Input (拖拽数值输入框)   — MIT License (c) sadjjk (webfx.js)
- * - #2-130 Decision Tree Path (决策树高亮路径)   — MIT License (c) ai-martin-lau (vibefx.js)
- * - #1-088 Seamless Marquee (无缝活力跑马灯)     — MIT License (c) Shohei Ohtaki (lp.js)
+ * 包含组件及保留的原始 `MIT` 版权声明：
+ * - `#1-238` 灵动岛展开          — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-239` 堆叠待办清单        — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-241` 惯性刻度尺          — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-248` 悬浮变形新增菜单    — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-249` 自动化步骤卡        — `MIT` 协议 (c) `Lorenzo Cabra` (`uxmotion.js`)
+ * - `#1-147` 液态拖尾指示块      — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-171` 思考球·运转         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-172` 思考球·搜索         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-173` 思考球·聆听         — `MIT` 协议 (c) `Jakub Antalik` (`aiux.js`)
+ * - `#1-225` 拖拽数值输入框      — `MIT` 协议 (c) `sadjjk` (`webfx.js`)
+ * - `#2-130` 决策树高亮路径      — `MIT` 协议 (c) `ai-martin-lau` (`vibefx.js`)
+ * - `#1-088` 无缝活力跑马灯      — `MIT` 协议 (c) `Shohei Ohtaki` (`lp.js`)
  *
- * Catalog & Chinese localization: showheyohtaki/motion-prompt & sadjjk/motion-prompt-zh (MIT)
+ * 动效目录与中文化参考：`showheyohtaki/motion-prompt` 与 `sadjjk/motion-prompt-zh`（`MIT` 协议）。
  */
 
 import android.graphics.Paint
@@ -85,14 +83,14 @@ import org.json.JSONObject
 import java.time.ZoneId
 import kotlin.math.*
 
-// Youthful cel-shaded candy brick fills harmonized with Sakuga palette
+// 堆叠待办任务砖块的浅色与深色糖果粉彩填充色板
 internal val SakugaCandyBricksLight = listOf(
-    Color(0xFFFFE77A), // Sunbeam Lemon
-    Color(0xFFFFB8DB), // Sakura Milk
-    Color(0xFF9BF2BA), // Mint Soda
-    Color(0xFF9EDBFF), // Sky Pop
-    Color(0xFFD3C4FF), // Lavender Pop
-    Color(0xFFFFCB91)  // Peach Punch
+    Color(0xFFFFE77A), // 柠檬黄
+    Color(0xFFFFB8DB), // 樱花粉
+    Color(0xFF9BF2BA), // 薄荷绿
+    Color(0xFF9EDBFF), // 天空蓝
+    Color(0xFFD3C4FF), // 薰衣草紫
+    Color(0xFFFFCB91)  // 蜜桃橙
 )
 
 internal val SakugaCandyBricksDark = listOf(
@@ -105,16 +103,15 @@ internal val SakugaCandyBricksDark = listOf(
 )
 
 private val SakugaCandyAccents = listOf(
-    Color(0xFFFF5FA8), // Sakura Magenta
-    Color(0xFF5A4FD8), // Anime Violet
-    Color(0xFF22C58B), // Mint Emerald
-    Color(0xFF38A5FF), // Electric Sky
-    Color(0xFFFF9F43)  // Tangerine Burst
+    Color(0xFFFF5FA8), // 樱红
+    Color(0xFF5A4FD8), // 靛紫
+    Color(0xFF22C58B), // 翠绿
+    Color(0xFF38A5FF), // 亮蓝
+    Color(0xFFFF9F43)  // 橘橙
 )
 
 // =============================================================================
-// #1-239: Sakuga Todo Tower (堆叠待办任务塔)
-// MIT License (c) Lorenzo Cabra (uxmotion.js)
+// `#1-239`：堆叠待办任务塔（`MIT` 协议 (c) `Lorenzo Cabra`，`uxmotion.js`）
 // =============================================================================
 
 @Composable
@@ -133,7 +130,7 @@ fun SakugaTodoTower(
     val density = LocalDensity.current
     val orderedIds = remember(tasks) { tasks.map { it.getString("id") } }
 
-    // Track brick currently being checked off so it slides out & bricks above drop with gravity!
+    // 记录当前正被勾选完成的卡片索引：先向右滑出，再驱动上方卡片按重力下落回弹，动画结束后再提交完成状态
     var exitingTaskId by remember { mutableStateOf<String?>(null) }
     var exitingIndex by remember { mutableIntStateOf(-1) }
     var exitProgress by remember { mutableFloatStateOf(0f) }
@@ -174,21 +171,21 @@ fun SakugaTodoTower(
                     .drawWithContent {
                         val cr = 18.dp.toPx()
                         val off = 3.5.dp.toPx()
-                        // Solid cel-shade offset shadow
+                        // 硬边偏移色块投影
                         drawRoundRect(
                             color = shadeColor,
                             topLeft = Offset(off, off),
                             size = size,
                             cornerRadius = CornerRadius(cr, cr)
                         )
-                        // Candy brick fill
+                        // 糖果色砖块底色
                         drawRoundRect(
                             color = fill,
                             topLeft = Offset.Zero,
                             size = size,
                             cornerRadius = CornerRadius(cr, cr)
                         )
-                        // Crisp cel-shaded highlight sheen on top-left
+                        // 左上角长条高光带
                         drawRoundRect(
                             color = Color.White.copy(alpha = if (glass.isDark) 0.08f else 0.42f),
                             topLeft = Offset(5.dp.toPx(), 4.dp.toPx()),
@@ -196,7 +193,7 @@ fun SakugaTodoTower(
                             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                         )
                         drawContent()
-                        // Bold comic ink outline
+                        // 外圈加粗墨色描边
                         drawRoundRect(
                             color = inkColor,
                             topLeft = Offset.Zero,
@@ -214,7 +211,7 @@ fun SakugaTodoTower(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Cel-shaded square check target triggering #1-269 Slash VFX + #1-239 Brick Slide & Gravity Drop
+                    // 点击方形勾选框时依次触发 `#1-269` 斩击特效、当前砖块右滑退场与上方砖块重力下落回弹
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -229,7 +226,7 @@ fun SakugaTodoTower(
                                 exitingTaskId = taskId
                                 exitingIndex = idx
                                 scope.launch {
-                                    // Phase 1: Slide brick right +170dp tilted 5° (0.36s cubic ease-in-out)
+                                    // 第一阶段：`0.36s` 内向右平移 `+170dp` 并顺时针倾斜 `5°` 淡出
                                     val slideStart = System.nanoTime()
                                     val slideDur = 0.36f
                                     while (true) {
@@ -239,9 +236,9 @@ fun SakugaTodoTower(
                                         if (p >= 1f) break
                                         withFrameNanos { }
                                     }
-                                    // Phase 2: Upper bricks drop with g = 1800 dp/s² & 0.32 restitution bounce
+                                    // 第二阶段：上方砖块按重力加速度 `1800 dp/s²` 下落，以恢复系数 `0.32` 弹跳两次
                                     if (idx > 0) {
-                                        val dropDist = 66f // approximate brick + gap height
+                                        val dropDist = 66f // 单块卡片加间距的近似高度（`dp`）
                                         var y = 0f
                                         var vy = 0f
                                         val g = 1800f
@@ -357,8 +354,7 @@ fun SakugaTodoTower(
 }
 
 // =============================================================================
-// #1-248: Sakuga Liquid Create Menu (悬浮变形新增菜单)
-// MIT License (c) Lorenzo Cabra (uxmotion.js)
+// `#1-248`：悬浮变形速创菜单（`MIT` 协议 (c) `Lorenzo Cabra`，`uxmotion.js`）
 // =============================================================================
 
 data class SakugaCreateMenuItem(
@@ -384,7 +380,7 @@ fun SakugaLiquidCreateMenu(
     val shadeColor = if (glass.isDark) SakugaColors.DarkShade else SakugaColors.Shade
     val density = LocalDensity.current
 
-    // #1-248 Spring stiffness=420, damping=30 => dampingRatio = 30 / (2 * sqrt(420)) ≈ 0.732
+    // 菜单展开形变弹簧（刚度 `420`、阻尼比约 `0.73`）
     val morph by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.73f, stiffness = 420f),
@@ -392,7 +388,7 @@ fun SakugaLiquidCreateMenu(
     )
 
     Box(modifier = modifier) {
-        // Trigger cel-shaded capsule button
+        // 触发速创菜单的胶囊按钮
         Row(
             modifier = Modifier
                 .onGloballyPositioned { anchorBounds = it.boundsInRoot() }
@@ -517,7 +513,7 @@ fun SakugaLiquidCreateMenu(
                         )
                     }
                     items.forEachIndexed { idx, item ->
-                        // #1-248 staggered row slide-in (35ms stagger, y + 10dp)
+                        // 各菜单项按 `35ms` 阶梯错峰向上滑入
                         var rowVisible by remember { mutableStateOf(false) }
                         LaunchedEffect(expanded) {
                             if (expanded) {
@@ -590,8 +586,7 @@ fun SakugaLiquidCreateMenu(
 }
 
 // =============================================================================
-// #1-238: Sakuga Dynamic Island (灵动岛原地弹跳展开)
-// MIT License (c) Lorenzo Cabra (uxmotion.js)
+// `#1-238`：灵动岛原地弹性展开胶囊（`MIT` 协议 (c) `Lorenzo Cabra`，`uxmotion.js`）
 // =============================================================================
 
 @Composable
@@ -614,7 +609,7 @@ fun SakugaDynamicIsland(
         label = "islandDot"
     )
 
-    // #1-238 Spring stiffness=380, damping=27.6 => dampingRatio ≈ 0.708
+    // 灵动岛宽高与圆角同步弹簧过渡（刚度 `380`、阻尼比约 `0.68`）
     val islandWidth by animateDpAsState(
         targetValue = if (islandExpanded) 342.dp else 210.dp,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
@@ -649,14 +644,14 @@ fun SakugaDynamicIsland(
                     .drawWithContent {
                         val cr = cornerRadius.toPx().coerceAtMost(size.height / 2f)
                         val off = 3.5.dp.toPx()
-                        // Cel-shade violet offset shadow
+                        // 紫色偏移色块投影
                         drawRoundRect(
                             color = SakugaColors.Line.copy(alpha = 0.65f),
                             topLeft = Offset(off, off),
                             size = size,
                             cornerRadius = CornerRadius(cr, cr)
                         )
-                        // Deep comic indigo island body
+                        // 深靛蓝胶囊主体
                         drawRoundRect(
                             color = SakugaColors.Ink,
                             topLeft = Offset.Zero,
@@ -664,7 +659,7 @@ fun SakugaDynamicIsland(
                             cornerRadius = CornerRadius(cr, cr)
                         )
                         drawContent()
-                        // Crisp sakura-violet rim
+                        // 樱粉高亮描边
                         drawRoundRect(
                             color = SakugaColors.Accent,
                             topLeft = Offset.Zero,
@@ -815,8 +810,7 @@ private fun IslandMiniPill(
 }
 
 // =============================================================================
-// #1-171 / #1-172 / #1-173: Sakuga Thinking Orb (3D 点阵思考球：运转/搜索/聆听)
-// MIT License (c) Jakub Antalik (aiux.js)
+// `#1-171` / `#1-172` / `#1-173`：三维点阵思考球（`MIT` 协议 (c) `Jakub Antalik`，`aiux.js`）
 // =============================================================================
 
 enum class SakugaOrbMode { WORKING, SEARCHING, LISTENING }
@@ -841,7 +835,7 @@ fun SakugaThinkingOrb(
         label = "orbPhase"
     )
 
-    // Precompute 240 Fibonacci sphere points (#1-171 / #1-172)
+    // 预计算 240 个斐波那契球面采样点（用于运转与搜索模式）
     val fibPoints = remember {
         val n = 240
         val ga = Math.PI * (3.0 - sqrt(5.0))
@@ -866,7 +860,7 @@ fun SakugaThinkingOrb(
         val cy = this.size.height / 2f
         val radius = this.size.minDimension * 0.40f
 
-        // Subtle cel-shaded comic backdrop circle
+        // 赛璐璐描边背景底圆
         drawCircle(
             color = if (glass.isDark) SakugaColors.DarkCard else Color.White,
             radius = radius * 1.18f,
@@ -880,7 +874,7 @@ fun SakugaThinkingOrb(
         )
 
         if (mode == SakugaOrbMode.LISTENING) {
-            // #1-173: 11 latitude acoustic rings (36 pts each, reactive wave deformation)
+            // `#1-173` 聆听模式：11 圈纬线声波点环（每圈 36 点），随振幅产生径向波形形变
             val rings = 11
             val ptsPerRing = 36
             val waveAmp = if (active) (0.14f + amplitude * 0.24f) else 0.06f
@@ -911,7 +905,7 @@ fun SakugaThinkingOrb(
         } else {
             val cosY = cos(phase)
             val sinY = sin(phase)
-            val scanLon = (phase * 2f) % TAU // #1-172 scanning meridian at 2x rotation speed
+            val scanLon = (phase * 2f) % TAU // `#1-172` 以 2 倍自转角速度扫掠的经线相位
 
             fibPoints.forEach { (px, py, pz) ->
                 val x1 = px * cosY - pz * sinY
@@ -939,7 +933,7 @@ fun SakugaThinkingOrb(
             }
 
             if (mode == SakugaOrbMode.SEARCHING) {
-                // Vertical bright meridian arc sweeping at 2x speed
+                // 搜索模式下以 2 倍角速度扫过球面的高亮经线弧
                 val mPath = Path()
                 for (step in 0..24) {
                     val lat = -PI.toFloat() / 2f + (step / 24f) * PI.toFloat()
@@ -951,7 +945,7 @@ fun SakugaThinkingOrb(
                 }
                 drawPath(mPath, color = dotAccent.copy(alpha = 0.55f), style = Stroke(width = 1.8.dp.toPx()))
             } else {
-                // #1-171: 3 tilted particle orbits (0.35, 1.05, -0.6 rad; R * 1.14; 8 particles x 5 trails; speeds 1, 2, -1)
+                // `#1-171` 运转模式：3 条不同倾角的环绕粒子轨道（每条 8 颗粒子、5 节渐隐尾迹）
                 val orbits = listOf(
                     Triple(0.35f, 1f, dotAccent),
                     Triple(1.05f, 2f, dotViolet),
@@ -985,8 +979,7 @@ fun SakugaThinkingOrb(
 }
 
 // =============================================================================
-// #1-241: Sakuga Time Ruler Picker (惯性刻度时间尺)
-// MIT License (c) Lorenzo Cabra (uxmotion.js)
+// `#1-241`：惯性刻度时间尺（`MIT` 协议 (c) `Lorenzo Cabra`，`uxmotion.js`）
 // =============================================================================
 
 @Composable
@@ -1001,7 +994,7 @@ fun SakugaTimeRulerPicker(
     val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
     val scope = rememberCoroutineScope()
 
-    // Represent time in 15-minute steps: 0..95 (00:00 .. 23:45)
+    // 将全天 24 小时按 15 分钟步长映射为 `0..95` 共 96 个刻度步
     val initialStep = ((hour.coerceIn(0, 23) * 60 + minute.coerceIn(0, 59)) / 15f).coerceIn(0f, 95f)
     val stepAnim = remember { Animatable(initialStep) }
     val pxPerStep = 22f
@@ -1074,7 +1067,7 @@ fun SakugaTimeRulerPicker(
                         onDragEnd = {
                             val vx = velocityTracker.calculateVelocity().x
                             scope.launch {
-                                // Inertia coast + spring snap to nearest 15-min mark (#1-241)
+                                // 按松手瞬时水平速度做惯性滑行预测，并通过弹簧吸附到最近的 15 分钟整刻度
                                 val projected = (stepAnim.value - (vx / pxPerStep) * 0.14f).roundToInt().coerceIn(0, 95)
                                 stepAnim.animateTo(
                                     targetValue = projected.toFloat(),
@@ -1137,7 +1130,7 @@ fun SakugaTimeRulerPicker(
                     }
                 }
 
-                // Fixed Sakura Center Needle
+                // 居中固定樱粉指针线
                 drawLine(
                     color = SakugaColors.Accent,
                     start = Offset(cx, 16.dp.toPx()),
@@ -1156,8 +1149,7 @@ fun SakugaTimeRulerPicker(
 }
 
 // =============================================================================
-// #1-225: Sakuga Scrub Number Field (拖拽橡皮筋数值框)
-// MIT License (c) sadjjk (webfx.js)
+// `#1-225`：拖拽橡皮筋数值输入框（`MIT` 协议 (c) `sadjjk`，`webfx.js`）
 // =============================================================================
 
 @Composable
@@ -1187,7 +1179,7 @@ fun SakugaScrubNumberField(
         label = "scrubProg"
     )
 
-    // #1-225 Rubber-band formula: r(d) = 40 * (1 - 1 / (1 + |d| / 80)) * sign(d)
+    // 超出范围时的双曲阻尼拉伸函数：`r(d) = 40 * (1 - 1 / (1 + |d| / 80)) * sign(d)`
     fun rubberBand(d: Float): Float {
         val ad = abs(d)
         return 40f * (1f - 1f / (1f + ad / 80f)) * sign(d)
@@ -1213,7 +1205,7 @@ fun SakugaScrubNumberField(
                     size = size,
                     cornerRadius = CornerRadius(cr, cr)
                 )
-                // Internal progress fill
+                // 输入框内部比例填充色带
                 val fillW = (size.width * smoothProgress).coerceIn(0f, size.width)
                 if (fillW > 2f) {
                     drawRoundRect(
@@ -1260,7 +1252,7 @@ fun SakugaScrubNumberField(
                         if (abs(overStretchPx) > 0.5f) {
                             val startOver = overStretchPx
                             scope.launch {
-                                // #1-225 Damped cosine rebound: e^(-9t) * cos(18t)
+                                // 松手后按指数衰减余弦曲线 `e^(-9t) * cos(18t)` 振荡归零
                                 val t0 = System.nanoTime()
                                 while (true) {
                                     val t = (System.nanoTime() - t0) / 1_000_000_000f
@@ -1332,8 +1324,7 @@ fun SakugaScrubNumberField(
 }
 
 // =============================================================================
-// #1-147: Sakuga Gooey Trail Blob (液态拖尾指示块辅助绘制)
-// MIT License (c) Jakub Antalik (aiux.js)
+// `#1-147`：液态拖尾指示水滴绘制层（`MIT` 协议 (c) `Jakub Antalik`，`aiux.js`）
 // =============================================================================
 
 @Composable
@@ -1345,7 +1336,7 @@ fun SakugaGooeyTrailLayer(
     inkColor: Color = SakugaColors.Ink,
     modifier: Modifier = Modifier
 ) {
-    // Trailing blob lags ~0.09s behind the lead indicator pill (#1-147)
+    // 尾部水滴使用较低弹簧刚度，相比主导航胶囊滞后约 `0.09s`
     val trailOffsetDp by animateDpAsState(
         targetValue = targetOffsetDp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 175f),
@@ -1365,7 +1356,7 @@ fun SakugaGooeyTrailLayer(
             val leadCy = leadPx + 24.dp.toPx()
             val trailCy = trailPx + 24.dp.toPx()
             val midCy = (leadCy + trailCy) / 2f
-            // Gooey neck bridge
+            // 液态颈部连接线
             drawLine(
                 color = color.copy(alpha = 0.78f),
                 start = Offset(cx, leadCy),
@@ -1373,10 +1364,10 @@ fun SakugaGooeyTrailLayer(
                 strokeWidth = radius * 1.15f,
                 cap = StrokeCap.Round
             )
-            // Trailing sakura droplet with crisp ink outline
+            // 带墨色描边的尾部圆水滴
             drawCircle(color = color, radius = radius, center = Offset(cx, trailCy))
             drawCircle(color = inkColor, radius = radius, center = Offset(cx, trailCy), style = Stroke(width = 1.6.dp.toPx()))
-            // Tiny micro bubble in the wake
+            // 尾流中的微气泡点
             drawCircle(color = color.copy(alpha = 0.65f), radius = radius * 0.42f, center = Offset(cx, midCy))
         } else {
             val cy = size.height / 2f
@@ -1396,20 +1387,19 @@ fun SakugaGooeyTrailLayer(
 }
 
 // =============================================================================
-// #2-130: Sakuga Decision Tree Path (决策树高亮路径)
-// MIT License (c) ai-martin-lau (vibefx.js)
+// `#2-130`：决策树高亮路径横幅（`MIT` 协议 (c) `ai-martin-lau`，`vibefx.js`）
 // =============================================================================
 
 @Composable
 fun SakugaDecisionTreeBanner(
-    selectedStrategyKey: String, // "stable" | "rebuild"
+    selectedStrategyKey: String, // `"stable"` 保留原序 | `"rebuild"` 全局重排
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassPalette.current
     val inkColor = if (glass.isDark) SakugaColors.DarkInk else SakugaColors.Ink
     val isRebuild = selectedStrategyKey == "rebuild"
 
-    // Animate path highlight & golden outcome ellipse whenever user switches strategy
+    // 切换排程策略时重播分支连线染色与叶节点椭圆画圈动画
     val highlightProg = remember { Animatable(0f) }
     val ringProg = remember { Animatable(0f) }
     LaunchedEffect(selectedStrategyKey) {
@@ -1453,7 +1443,7 @@ fun SakugaDecisionTreeBanner(
         val activeLeafIdx = if (isRebuild) 3 else 0
         val hp = highlightProg.value
 
-        // Helper: S-curve Bezier connector (#2-130)
+        // 绘制连接父子节点的 `S` 形三次贝塞尔曲线
         fun drawSCurve(x0: Float, y0: Float, x1: Float, y1: Float, highlighted: Boolean) {
             val path = Path().apply {
                 moveTo(x0, y0)
@@ -1472,17 +1462,17 @@ fun SakugaDecisionTreeBanner(
             )
         }
 
-        // Draw connectors Row 0 -> Row 1
+        // 绘制根节点到中间策略层连线
         midXs.forEachIndexed { idx, mx ->
             drawSCurve(rootX, rowY[0] + boxH / 2f, mx, rowY[1] - boxH / 2f, idx == activeMidIdx)
         }
-        // Draw connectors Row 1 -> Row 2
+        // 绘制中间策略层到叶节点层连线
         drawSCurve(midXs[0], rowY[1] + boxH / 2f, leafXs[0], rowY[2] - boxH / 2f, activeLeafIdx == 0)
         drawSCurve(midXs[0], rowY[1] + boxH / 2f, leafXs[1], rowY[2] - boxH / 2f, false)
         drawSCurve(midXs[1], rowY[1] + boxH / 2f, leafXs[2], rowY[2] - boxH / 2f, false)
         drawSCurve(midXs[1], rowY[1] + boxH / 2f, leafXs[3], rowY[2] - boxH / 2f, activeLeafIdx == 3)
 
-        // Helper: Cel-shaded rounded node box
+        // 绘制赛璐璐圆角决策节点框
         fun drawNode(cx: Float, cy: Float, boxW: Float, label: String, active: Boolean, fontSp: Float) {
             val left = cx - boxW / 2f
             val top = cy - boxH / 2f
@@ -1532,7 +1522,7 @@ fun SakugaDecisionTreeBanner(
         drawNode(leafXs[2], rowY[2], leafW, "节奏重置", false, 10f)
         drawNode(leafXs[3], rowY[2], leafW, "高覆盖全排满", activeLeafIdx == 3, 10f)
 
-        // #2-130 Golden/Sakura Outcome Ellipse Ring sweeping around chosen leaf!
+        // 围绕当前命中叶节点扫过一圈樱粉高亮椭圆环
         if (ringProg.value > 0.02f) {
             val targetX = leafXs[activeLeafIdx]
             val targetY = rowY[2]
@@ -1552,8 +1542,7 @@ fun SakugaDecisionTreeBanner(
 }
 
 // =============================================================================
-// #1-249: Sakuga Action Node Card (自动化步骤卡 + 扇形弧线滑出操作球)
-// MIT License (c) Lorenzo Cabra (uxmotion.js)
+// `#1-249`：步骤引导卡与错峰弹出操作丸（`MIT` 协议 (c) `Lorenzo Cabra`，`uxmotion.js`）
 // =============================================================================
 
 data class SakugaNodeAction(
@@ -1660,7 +1649,7 @@ fun SakugaActionNodeCard(
                 )
             }
 
-            // #1-249 Fanned-out colorful circular action buttons (stagger 0.05s, damping 0.66)
+            // 点击卡片后按 `50ms` 间隔依次弹簧展开彩色快捷操作按钮
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1709,8 +1698,7 @@ fun SakugaActionNodeCard(
 }
 
 // =============================================================================
-// #1-088: Sakuga Youth Marquee (无缝活力跑马灯条带)
-// MIT License (c) Shohei Ohtaki (lp.js)
+// `#1-088`：无缝循环跑马灯条带（`MIT` 协议 (c) `Shohei Ohtaki`，`lp.js`）
 // =============================================================================
 
 @Composable
@@ -1719,7 +1707,7 @@ fun SakugaYouthMarquee(
     modifier: Modifier = Modifier
 ) {
     val infinite = rememberInfiniteTransition(label = "sakugaMarquee")
-    // #1-088 constant linear 4.8s cycle per seamless group width
+    // 按整组文本总宽度做匀速线性循环平移，首尾无缝衔接
     val scrollFrac by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,

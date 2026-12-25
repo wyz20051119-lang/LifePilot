@@ -1,5 +1,10 @@
 package cn.shixu.lifepilot
 
+/*
+ * 登录/首次建号页面（`AuthScreen`）与个人中心页面（`ProfileScreen`）。
+ * 支持响应式双栏/单栏布局、后端服务地址连通性测试、个人资料与外观开关维护及密码修改。
+ */
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -44,7 +49,7 @@ fun AuthScreen(vm: PilotViewModel) {
     Box(modifier = Modifier.fillMaxSize().testTag("authScreen")) {
         AuthFluidBackground()
 
-        // Top-right Brand Wordmark matching Web .brand-signature
+        // 右上角品牌徽标胶囊，与网页端 `.brand-signature` 布局对齐
         BrandWordmark(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -202,7 +207,7 @@ fun AuthScreen(vm: PilotViewModel) {
                         }
                     }
 
-                    // Server URL Configuration Glass Card
+                    // 后端服务地址配置与连通性测试卡片（出现连接错误时自动展开）
                     GlassCard(strong = false, cornerRadius = 20.dp, contentPadding = PaddingValues(18.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -302,7 +307,7 @@ fun AuthScreen(vm: PilotViewModel) {
                             GlassBadge("顺路排程", tone = "success")
                         }
                         Spacer(Modifier.height(6.dp))
-                        // #1-088 Seamless Youth Marquee
+                        // `#1-088` 无缝循环跑马灯条带
                         SakugaYouthMarquee(
                             items = listOf(
                                 "LIFE PILOT · 拾序",
@@ -327,7 +332,7 @@ fun AuthScreen(vm: PilotViewModel) {
                 }
             }
         }
-        // #1-271 Sakuga Dash Toast on AuthScreen for instant feedback
+        // `#1-271` 登录页顶部疾冲提示浮层，即时展示操作提示或错误信息
         SakugaDashToast(
             message = vm.notice ?: vm.error,
             isError = vm.notice == null && vm.error != null,

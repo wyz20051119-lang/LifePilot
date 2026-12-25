@@ -1,16 +1,14 @@
 /*
- * Motion Prompt #1 266–271 · Sakuga VFX Kit for Web (Canvas 2D)
- * Implements:
- *   #1-266 Impact Button (冲击按钮)
- *   #1-267 Smear Toggle (涂抹开关)
- *   #1-268 Drag-Trail Slider (拖影滑块)
- *   #1-269 Slash Checkbox (斩击复选框)
- *   #1-270 Storm Progress Bar (风暴进度条)
- *   #1-271 Dash Toast (疾冲 Toast)
+ * `Motion Prompt` `#1-266` 至 `#1-271` 手绘漫画交互特效集（`Canvas 2D` 实现）：
+ *   `#1-266` 冲击按钮（按下蓄力放射线与释放爆裂碎片）
+ *   `#1-267` 涂抹开关（切换速度线与烟尘闪星）
+ *   `#1-268` 拖影滑块（拖拽烟尘碎片与松手弧形斩击）
+ *   `#1-269` 斩击复选框（新月弧光、碎屑与拟声词）
+ *   `#1-270` 风暴进度条（前沿气流线与满格爆发）
+ *   `#1-271` 疾冲提示条（横幅出现时的水平速度线与烟尘）
  *
- * Ported from sakuga.js · MIT License (c) 2026 Justin Finkelman
- * https://github.com/finktheartist/sakuga-vfx
- * Catalog & Chinese localization: showheyohtaki/motion-prompt & sadjjk/motion-prompt-zh (MIT)
+ * 移植自 `sakuga.js`，`MIT` 协议 (c) 2026 `Justin Finkelman`（`finktheartist/sakuga-vfx`）。
+ * 动效编号与中文化参考 `showheyohtaki/motion-prompt` 与 `sadjjk/motion-prompt-zh`（`MIT` 协议）。
  */
 
 const TAU = Math.PI * 2;
@@ -35,6 +33,7 @@ const hash = i => {
   return s - Math.floor(s);
 };
 
+// 基于正弦哈希的可复现伪随机数生成器，保证同一粒子的多帧轨迹稳定一致
 class Rng {
   constructor(seed) {
     this.seed = seed;
@@ -46,6 +45,7 @@ class Rng {
   }
 }
 
+// 绘制带粗描边与内部双色错位高光的赛璐璐基础图形
 function drawSakugaShape(ctx, buildPath, lw = 2.0, off = 2.6, fill = PALETTE.fill, shade = PALETTE.shade, line = PALETTE.line) {
   ctx.save();
   buildPath(ctx);
@@ -290,6 +290,7 @@ function drawSfx(ctx, t, x, y, text, life = 0.52, col = PALETTE.accent) {
   ctx.restore();
 }
 
+// 全屏透明鼠标穿透画布舞台：统一调度所有瞬态特效队列，上限保留 42 组并发粒子，空闲时自动停止帧循环
 class SakugaStage {
   constructor() {
     this.items = [];
@@ -358,7 +359,7 @@ class SakugaStage {
     }
   }
 
-  // #1-266 Impact Button: Anticipation ticks + Release burst, shards, puffs & SFX
+  // `#1-266` 冲击按钮：按下时在顶部绘制蓄力短线，点击释放时爆发星芒、碎片、烟尘与拟声词
   emitButtonTicks(rect) {
     this.push(0.28, (ctx, t) => {
       drawTicks(ctx, t, rect.left + rect.width / 2, rect.top - 4);
@@ -379,7 +380,7 @@ class SakugaStage {
     });
   }
 
-  // #1-267 Smear Toggle: Smear trail + impact smoke puff + burst + sparkle
+  // `#1-267` 涂抹开关：绘制滑块水平速度线、终点撞击星芒与烟尘
   emitToggleSmear(rect, turnedOn) {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -394,7 +395,7 @@ class SakugaStage {
     });
   }
 
-  // #1-268 Drag-Trail Slider: Smoke puffs + shards + release crescent slash
+  // `#1-268` 拖影滑块：滑动过程喷射反向烟尘与碎屑，松手时触发新月斩击光弧
   emitSliderTrail(x, y, dir, withSfx = false) {
     const seed = this.seed++;
     this.push(0.45, (ctx, t) => {
@@ -410,7 +411,7 @@ class SakugaStage {
     });
   }
 
-  // #1-269 Slash Checkbox: Crescent slash + shards + sparkle
+  // `#1-269` 斩击复选框：勾选或取消时绘制斜向新月弧光与飞散碎屑
   emitCheckboxSlash(rect, checked) {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -426,7 +427,7 @@ class SakugaStage {
     });
   }
 
-  // #1-270 Storm Progress Bar: Wind streamlines along front + 100% full burst
+  // `#1-270` 风暴进度条：在进度前沿绘制气流线，达到 `100%` 时触发金色星芒爆发
   emitStormProgress(rect, ratio) {
     const frontX = rect.left + rect.width * clamp(ratio, 0.04, 1);
     const cy = rect.top + rect.height / 2;
@@ -442,7 +443,7 @@ class SakugaStage {
     });
   }
 
-  // #1-271 Dash Toast: Horizontal speedlines + brake dust + comic SFX
+  // `#1-271` 疾冲提示条：横幅切入时在两侧绘制水平速度线、底部扬尘与拟声词
   emitDashToast(rect, isError = false) {
     const cy = rect.top + rect.height / 2;
     const seed = this.seed++;
@@ -466,7 +467,7 @@ export function installSakugaVfx() {
   let lastSliderVal = new WeakMap();
   let lastSliderSfxAt = 0;
 
-  // #1-266 Anticipation ticks on pointerdown
+  // `#1-266` 指针左键按下时触发按钮蓄力放射线（排除拖拽排序手柄）
   document.addEventListener('pointerdown', event => {
     if (reducedMotion.matches || event.button !== 0) return;
     const btn = event.target.closest('.button:not(:disabled), .icon-button:not(:disabled), .filter:not(:disabled), .view-switch button:not(:disabled), .home-dock-item:not(:disabled)');
@@ -474,7 +475,7 @@ export function installSakugaVfx() {
     sakugaStage.emitButtonTicks(btn.getBoundingClientRect());
   }, { passive: true });
 
-  // #1-266 Impact Button + #1-269 Slash Checkbox on click
+  // `#1-266` 冲击按钮与 `#1-269` 斩击复选框点击反馈，按按钮语义切换拟声词
   document.addEventListener('click', event => {
     if (reducedMotion.matches) return;
     const check = event.target.closest('.check-button:not(:disabled)');
@@ -493,7 +494,7 @@ export function installSakugaVfx() {
     sakugaStage.emitButtonImpact(btn.getBoundingClientRect(), sfx);
   }, { passive: true });
 
-  // #1-267 Smear Toggle + #1-269 native Checkbox change
+  // `#1-267` 涂抹开关、`#1-269` 原生复选框与滑块释放事件监听
   document.addEventListener('change', event => {
     if (reducedMotion.matches) return;
     const target = event.target;
@@ -511,7 +512,7 @@ export function installSakugaVfx() {
     }
   }, { passive: true });
 
-  // #1-268 Drag-Trail Slider continuous smoke/shards on input
+  // `#1-268` 滑块连续拖动时发射尾迹烟尘，拟声词间隔至少 `260ms` 防止重叠刷屏
   document.addEventListener('input', event => {
     if (reducedMotion.matches) return;
     const target = event.target;
@@ -530,7 +531,7 @@ export function installSakugaVfx() {
     sakugaStage.emitSliderTrail(rect.left + rect.width * frac, rect.top + rect.height / 2, dir, withSfx);
   }, { passive: true });
 
-  // #1-271 Dash Toast observer: triggers speedlines & dust puffs whenever a .notice or .error-banner appears
+  // `#1-271` 监听 `#app` 内 `.notice` 或 `.error-banner` 节点更新，对新出现的横幅触发疾冲特效
   let lastToastSig = '';
   const observer = new MutationObserver(() => {
     if (reducedMotion.matches) return;

@@ -1,7 +1,7 @@
 /**
- * AMap (高德地图 JS API 2.0) Planning controller for LifePilot Web.
- * Loads AMap JS API 2.0 lazily with securityJsCode, resolves & caches task locations,
- * draws numbered markers & multi-mode road routes (walking / riding / transit / driving).
+ * 网页端地图规划控制器（基于高德地图 `JS` `API 2.0`）。
+ * 按需注入安全密钥并动态加载地图脚本与插件，负责 `WGS-84` 到 `GCJ-02` 坐标纠偏、三环同心圆周边检索与距离衰减排序、
+ * 任务点位解析缓存，以及步行/骑行/公交/驾车多任务顺路路线绘制与日程同步。
  */
 
 const SCOPE_STORAGE_KEY = 'lifepilot.map.cityScope';
@@ -91,6 +91,7 @@ window.addEventListener('securitypolicyviolation', event => {
   lastCspViolation = `${event.violatedDirective} -> ${event.blockedURI}`;
 });
 
+// 动态加载高德地图 `JS` `API 2.0` 主脚本与插件：复用同一密钥的加载 `Promise`，支持首次网络失败自动重试一次
 function loadAMapSdk(key, securityJsCode) {
   if (window.AMap && loadedKey === key) return Promise.resolve(window.AMap);
   if (sdkPromise && loadedKey === key) return sdkPromise;
@@ -128,7 +129,7 @@ function loadAMapSdk(key, securityJsCode) {
         finish(true, window.AMap);
         return;
       }
-      // Non-fatal 5s guard: even if one plugin stalls, still render the map!
+      // 插件加载设置 `5s` 超时保护：个别插件响应过慢时仍继续渲染主地图，避免地图视图长时间空白
       const pluginGuard = setTimeout(() => finish(true, window.AMap), 5000);
       try {
         window.AMap.plugin(AMAP_PLUGINS, () => {
@@ -211,7 +212,7 @@ function haversineMeters(lng1, lat1, lng2, lat2) {
   return Math.round(2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a))));
 }
 
-// Accurate WGS-84 -> GCJ-02 conversion to eliminate the ~500m China map offset on raw browser GPS
+// 将浏览器原生 `GPS` 返回的 `WGS-84` 经纬度纠偏为高德地图使用的 `GCJ-02` 坐标，消除中国境内约 `500m` 的偏移；境外坐标原样返回
 function wgs84ToGcj02(lng, lat) {
   if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) {
     return { lng, lat };
@@ -262,32 +263,33 @@ function readUserLocation() {
 }
 
 export function createMapPlanner({ api, state, esc, icon, disabled, heading, shiftDay, dayKey, openTask, updateTask, loadPlans, render, setNotice }) {
+  // 地图规划核心状态：维护出行方式、城市/校园锚点、起点坐标、点位勾选集合、多任务顺路排程结果与各分段路程数据
   const mapState = {
     config: null,
     dayData: null,
     mode: localStorage.getItem(MODE_STORAGE_KEY) || 'walking',
     cityScope: localStorage.getItem(SCOPE_STORAGE_KEY) || '',
     campusAnchor: readCampusAnchor(),
-    userLocation: readUserLocation(), // { lng, lat, label, source: 'auto' | 'manual', accuracy? }
-    searchSort: 'smart', // 'smart' (高德综合排序) | 'distance' (距离优先)
+    userLocation: readUserLocation(), // `{ lng, lat, label, source: 'auto' | 'manual', accuracy? }`
+    searchSort: 'smart', // `'smart'`（综合匹配与距离衰减）| `'distance'`（按距离从近到远）
     satelliteOn: false,
     trafficOn: false,
     view3D: false,
     rulerOn: false,
     activeNearbyCat: '',
-    navPreview: null, // { dest, mode, distance, duration, steps, uri }
-    weatherInfo: null, // { city, weather, temperature, windpower, impact? }
+    navPreview: null, // `{ dest, mode, distance, duration, steps, uri }`
+    weatherInfo: null, // `{ city, weather, temperature, windpower, impact? }`
     locating: false,
     autoLocateAttempted: false,
     pickOriginMode: false,
     includeBacklog: false,
-    checkedTaskIds: null, // Set<string> | null (null means all activeStops checked)
-    optimizedOrder: null, // string[] | null
-    optimizedResult: null, // response from /map/optimize-route
+    checkedTaskIds: null, // 为 `null` 时表示当前列表全部任务默认纳入路线
+    optimizedOrder: null, // 顺路优化后的任务 `ID` 顺序数组
+    optimizedResult: null, // `/map/optimize-route` 返回的路线方案摘要与预计到达时段
     optimizing: false,
     applyingPlan: false,
-    resolved: new Map(), // task_id -> { lng, lat, address, query } | { error: string }
-    legs: [], // [{ fromId, toId, distance, duration, sameZone, fallback, mode }]
+    resolved: new Map(), // `task_id` -> `{ lng, lat, address, query }` 或 `{ error }`
+    legs: [], // 相邻站点间的路程、耗时、同区域标记与路线降级标记
     selectedTaskId: null,
     loading: false,
     statusText: '准备加载地图…',
@@ -576,7 +578,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       });
 
       const [amapHit, gpsHit] = await Promise.all([tryAMapGeo(), tryBrowserGeo()]);
-      // Pick whichever reading has higher accuracy (smaller radius in meters)
+      // 并行发起高德定位与浏览器 `GPS` 纠偏定位，择优选用误差半径（米）更小的一方
       let hit = null;
       if (amapHit && gpsHit) {
         hit = (gpsHit.accuracy || 99999) < (amapHit.accuracy || 99999) ? gpsHit : amapHit;
@@ -780,14 +782,15 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     return /(市|自治州|地区|盟|区|县)$/.test(s) || /^\d{6}$/.test(s);
   }
 
+  // 确定周边检索参考中心点，优先级依次为：用户手动指定起点 > 显式校园/城市锚点 > 当前地图视野中心 > 自动定位点
   function getEffectiveCenter() {
     const userLoc = mapState.userLocation;
     const anchor = mapState.campusAnchor;
-    // 1. User's explicit manual origin pin/search always wins
+    // 1. 用户手动选定或搜索设置的起点优先
     if (userLoc && userLoc.source === 'manual') return { center: userLoc, isUser: true, label: userLoc.label || '当前起点' };
-    // 2. Explicit campus/city scope beats flaky PC IP geolocation
+    // 2. 已设置的校园或城市锚点优先于桌面端波动较大的 `IP` 定位
     if (anchor) return { center: anchor, isUser: false, label: anchor.name };
-    // 3. Live map viewport center (just like real Gaode Map: pan map -> search that area)
+    // 3. 实时地图视野中心（拖动地图后优先检索当前视野周边，排除高德初始默认天安门坐标）
     if (mapInstance && typeof mapInstance.getCenter === 'function') {
       const mc = extractLngLat(mapInstance.getCenter());
       if (mc && !(Math.abs(mc.lng - 116.397428) < 0.01 && Math.abs(mc.lat - 39.90923) < 0.01 && userLoc)) {
@@ -825,7 +828,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     const hasAscii = /[a-zA-Z]/.test(rawText);
     const upperText = hasAscii ? rawText.toUpperCase() : rawText;
     const lowerText = hasAscii ? rawText.toLowerCase() : rawText;
-    // Canonical query pair: ensures "im"/"IM", "upc"/"UPC", "kfc"/"KFC" always run identical queries
+    // 对含英文字母的关键词同时构造大写与小写查询对，保证大小写输入命中一致的 `POI` 候选集
     const primaryText = upperText;
     const secondaryText = lowerText !== upperText ? lowerText : null;
 
@@ -984,22 +987,21 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         .then(([a, b]) => dedupeAndLimit([...a, ...b].filter(x => Number.isFinite(x.lng) && Number.isFinite(x.lat))));
     }
 
-    // Full Gaode-grade Concentric Location-Biased Strategy:
-    // Ring 1 (1.5km walking) + Ring 2 (5km campus/district) + Ring 3 (20km metro) + City AutoComplete/PlaceSearch
+    // 三环同心圆周边检索策略：并发检索 `1.5km` 步行圈、`5km` 校城生活圈、`20km` 城区圈，并叠加同城输入提示与关键字检索
     const tasks = [];
     const combinedQuery = cleanScope && !primaryText.includes(cleanScope) ? `${cleanScope} ${primaryText}` : primaryText;
     if (nearbyCenter) {
       const centerPt = [Number(nearbyCenter.lng), Number(nearbyCenter.lat)];
-      // Ring 1: 1.5km immediate neighborhood (catches local shops, cafes, campus buildings first!)
+      // 第一环：`1.5km` 紧邻街区与校园楼栋，赋予最高近距加分
       tasks.push(runNearby(primaryText, centerPt, 1500, 20, 24));
-      // Ring 2: 5km surrounding district (e.g. Heyueli / Tangdaowan around UPC)
+      // 第二环：`5km` 周边商圈与片区
       tasks.push(runNearby(primaryText, centerPt, 5000, 20, 16));
-      // Ring 3: 20km wider metro fallback
+      // 第三环：`20km` 同城大范围补充检索
       tasks.push(runNearby(primaryText, centerPt, 20000, 15, 6));
       if (secondaryText) {
         tasks.push(runNearby(secondaryText, centerPt, 5000, 15, 16));
       }
-      // City-locked AutoComplete + PlaceSearch for fine-grained tips & named landmarks
+      // 叠加锁定当前城市的 `AutoComplete` 与 `PlaceSearch`，补齐地标简称与细粒度门牌提示
       tasks.push(runAutoComplete(primaryText, activeCity, activeCity !== '全国'));
       if (activeCity !== '全国') {
         tasks.push(runPlaceSearch(primaryText, activeCity, true, 15));
@@ -1032,8 +1034,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
           item.nearUser = false;
         }
 
-        // True Gaode App Hybrid Ranking:
-        // Match quality + Logarithmic Distance Decay (nearby match ALWAYS beats 25km-away match!)
+        // 综合评分模型：名称匹配度 + 同心圆环权重 + 对数距离衰减，使近处同名点位稳定排在远郊同名点位之前
         const nLower = (item.name || '').toLowerCase();
         let score = 0;
         if (nLower === qLower) score += 100;
@@ -1041,7 +1042,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         else if (nLower.includes(qLower)) score += 28;
         else score -= 15;
 
-        // Modest AMap rank & nearby-ring signal (tie-breaker, never overpowers distance!)
+        // 适度计入高德原始名次与圈层加分作为同分决胜项，避免压过实际距离差异
         score += (item._ringBonus || 0);
         score += Math.max(0, 12 - (item._amapRank || 0)) * 1.1;
 
@@ -1049,8 +1050,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         const inSameCity = Boolean(cityShort && addrBlob.includes(cityShort));
 
         if (nearbyCenter && Number.isFinite(item.distanceM) && item.distanceM < 1e9) {
-          // Logarithmic distance decay:
-          // 200m -> -10, 1km -> -29, 3km -> -47, 10km -> -69, 30km -> -90, 500km -> -145
+          // 对数距离衰减：`200m` 扣 `10` 分、`1km` 扣 `29` 分、`3km` 扣 `47` 分、`10km` 扣 `69` 分，未点名外地时超过 `80km` 额外降权
           score -= 45 * Math.log10(1 + item.distanceM / 300);
           if (!mentionsOtherCity && item.distanceM > 80000) score -= 80;
         } else if (nearbyCenter && !inSameCity) {
@@ -1113,6 +1113,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
   }
 
+  // 规划单段两点间的步行/骑行/公交/驾车路线：距离小于 `30m` 视为同区域免通勤；插件超时（`7.5s`）或无结果时按出行均速直线估算
   function planLegWithAMap(AMap, p1, p2, mode) {
     return new Promise(resolve => {
       const origin = [p1.lng, p1.lat];
@@ -1618,6 +1619,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     });
   }
 
+  // 挂载高德地图实例并绘制编号点位与多任务顺路折线；使用递增序号 `renderSeq` 丢弃已过期的并发异步绘制
   async function mountAndPlot() {
     const seq = ++renderSeq;
     const container = document.querySelector('#amap-stage');
@@ -1800,8 +1802,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       fitOverlays.push(marker);
     });
 
-    // Only include userLocationMarker in fitView if it's within 50km of the stops
-    // (prevents cross-province IP drift from zooming the map out to level 5!)
+    // 仅当用户当前位置距任意任务点位在 `50km` 以内时才将其纳入自动视野缩放，防止桌面端跨城 `IP` 定位把地图缩放到省级比例尺
     if (userMarker && mapState.userLocation && resolvedStops.length) {
       const nearAnyStop = resolvedStops.some(
         ({ coord }) => haversineMeters(mapState.userLocation.lng, mapState.userLocation.lat, coord.lng, coord.lat) <= 50000
@@ -1826,7 +1827,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
       mapState.statusText = `正在规划${MODE_META[mode]?.label || '步行'}路线…`;
       updateSidebarDom();
 
-      // First leg from live userLocation -> first checked stop
+      // 第一段：从用户当前起点到首个已勾选任务点位的引导路线（蓝色折线，估算降级时改用虚线）
       if (mapState.userLocation && routeNodes.length >= 1) {
         const first = routeNodes[0];
         const leg = await planLegWithAMap(AMap, mapState.userLocation, first.coord, mode);
@@ -2077,7 +2078,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
     let searchSeq = 0;
     let currentItems = [];
     let activePoiIdx = -1;
-    const poiSearchCache = new Map(); // key -> { ts, items }
+    const poiSearchCache = new Map(); // 检索结果短时缓存（有效时长 `120s`，超过 80 条自动清空）
 
     const syncActivePoiHighlight = () => {
       dropdown.querySelectorAll('[data-poi-idx]').forEach(el => {
@@ -2217,7 +2218,7 @@ export function createMapPlanner({ api, state, esc, icon, disabled, heading, shi
         return;
       }
 
-      // Generic task location input (#quick-location, #task-location, candidate location)
+      // 通用任务地点输入框（快速新增、任务详情、候选确认表单）：写回地点名并异步预热后端地理编码缓存
       input.value = resolvedPoi.name;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
