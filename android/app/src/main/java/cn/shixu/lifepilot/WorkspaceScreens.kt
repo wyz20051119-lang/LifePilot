@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -116,13 +115,13 @@ fun TodayScreen(vm: PilotViewModel) {
     var showDayPicker by rememberSaveable { mutableStateOf(false) }
 
     val overviewHeroCard: @Composable () -> Unit = {
-        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(horizontal = 26.dp, vertical = 24.dp)) {
-            Row(
+        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = if (day == todayKey) "今天的安排" else "${WorkspaceLogic.friendlyDay(day)}的安排",
                         style = MaterialTheme.typography.headlineLarge,
@@ -137,17 +136,20 @@ fun TodayScreen(vm: PilotViewModel) {
                         color = glass.mutedInk
                     )
                 }
-                Row(
+                FlowRow(
+                    modifier = Modifier.align(Alignment.CenterVertically),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     GlassIconCircleButton(
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         onClick = { vm.openWorkspaceSearch() },
                         icon = LifePilotIcons.Search,
                         contentDescription = "搜索任务",
                         enabled = !vm.busy
                     )
                     GlassIconCircleButton(
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         onClick = { vm.refreshWorkspace() },
                         icon = LifePilotIcons.Refresh,
                         contentDescription = "刷新数据",
@@ -155,6 +157,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     )
                     // `#1-248` 悬浮变形速创菜单：展开 5 项常用创建与重排入口
                     SakugaLiquidCreateMenu(
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         enabled = !vm.busy,
                         items = listOf(
                             SakugaCreateMenuItem(
@@ -197,7 +200,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     GlassPrimaryButton(
                         onClick = { vm.openQuickAdd(day) },
                         enabled = !vm.busy,
-                        modifier = Modifier.testTag("todayQuickAdd")
+                        modifier = Modifier.align(Alignment.CenterVertically).testTag("todayQuickAdd")
                     ) {
                         Text("+ 快速新增")
                     }
@@ -275,15 +278,15 @@ fun TodayScreen(vm: PilotViewModel) {
 
     val dailyTimelineCard: @Composable () -> Unit = {
         GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(horizontal = 26.dp, vertical = 24.dp)) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("当日时间线", style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Text("当日时间线", modifier = Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleLarge, color = glass.carbonInk)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextButton(onClick = { vm.planSelectedDay(day) }, enabled = !vm.busy) {
                         Text("排一下今天", color = glass.fogBlue)
@@ -291,7 +294,7 @@ fun TodayScreen(vm: PilotViewModel) {
                     GlassSecondaryButton(
                         onClick = { showDayPicker = true },
                         enabled = !vm.busy,
-                        modifier = Modifier.height(38.dp).testTag("todayDateButton")
+                        modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 38.dp).testTag("todayDateButton")
                     ) {
                         Text(day.replace('-', '/'), style = MaterialTheme.typography.labelMedium)
                     }
@@ -883,7 +886,7 @@ private fun StatTile(
         modifier = modifier
             .clip(shape)
             .let { m -> if (onClick != null) m.clickable(enabled = enabled, onClick = onClick) else m }
-            .padding(horizontal = 6.dp, vertical = 10.dp)
+            .padding(horizontal = 2.dp, vertical = 10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -896,7 +899,7 @@ private fun StatTile(
                     tint = glass.mutedInk,
                     modifier = Modifier.size(12.dp)
                 )
-                Text(label, style = MaterialTheme.typography.labelSmall, color = glass.mutedInk, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = glass.mutedInk)
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -921,6 +924,7 @@ private fun StatTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WeekCalendarScreen(
     vm: PilotViewModel,
@@ -930,7 +934,7 @@ fun WeekCalendarScreen(
     val zone = ZoneId.systemDefault()
     val days = remember(vm.weekStart) { WorkspaceLogic.weekDays(vm.weekStart) }
     val today = WorkspaceLogic.todayKey(zone)
-    val caption = "${WorkspaceLogic.friendlyDay(days.first())} — ${WorkspaceLogic.friendlyDay(days.last())}"
+    val caption = "${WorkspaceLogic.friendlyDay(days.first())} 至 ${WorkspaceLogic.friendlyDay(days.last())}"
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("calendarScreen")) {
         val isWide = maxWidth >= 820.dp
@@ -1038,15 +1042,13 @@ fun WeekCalendarScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp)) {
-                    Row(
+                GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("周日历", style = MaterialTheme.typography.headlineMedium, color = glass.carbonInk)
-                        }
+                        Text("周日历", modifier = Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineMedium, color = glass.carbonInk)
                         GlassSecondaryButton(
                             onClick = { vm.exportCurrentWeekIcs(onExportIcs) },
                             enabled = !vm.busy,
@@ -1056,30 +1058,36 @@ fun WeekCalendarScreen(
                         }
                     }
                     HorizontalDivider(color = glass.hairline)
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             GlassSecondaryButton(onClick = { vm.shiftCalendarWeek(-7) }, enabled = !vm.busy) { Text("← 上周") }
                             GlassSecondaryButton(onClick = { vm.resetCalendarToCurrentWeek() }, enabled = !vm.busy) { Text("本周") }
                             GlassSecondaryButton(onClick = { vm.shiftCalendarWeek(7) }, enabled = !vm.busy) { Text("下周 →") }
                         }
-                        Text(caption, style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
+                        Text(caption, modifier = Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelLarge, color = glass.carbonInk)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text("● 固定日程", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
                         Text("● 已排任务", style = MaterialTheme.typography.labelSmall, color = glass.fogBlue)
                         Text("● 截止事项（非已排时段）", style = MaterialTheme.typography.labelSmall, color = glass.warningText)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         // `#1-267` 周日历顶栏显示过滤涂抹开关
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text("显示已排任务", style = MaterialTheme.typography.labelSmall, color = glass.carbonInk)
                             SakugaSmearToggle(
@@ -1090,9 +1098,9 @@ fun WeekCalendarScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("显示已完成", style = MaterialTheme.typography.labelSmall, color = if (vm.preferences.showTasks) glass.carbonInk else glass.mutedInk)
+                            Text("含已完成", style = MaterialTheme.typography.labelSmall, color = if (vm.preferences.showTasks) glass.carbonInk else glass.mutedInk)
                             SakugaSmearToggle(
                                 checked = vm.preferences.showCompleted,
                                 onCheckedChange = { checked -> vm.updateWorkspacePreferences { it.copy(showCompleted = checked) } },
